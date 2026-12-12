@@ -1,4 +1,5 @@
 import { projection as shadowProjection } from '../document/shadow.ts'
+import { MAX_TOTAL_PIXELS } from '../document/manifest.ts'
 import { flatten, shiftedTexture, sourceCrop, texture, type Texture } from '../document/composite.ts'
 import type { ImageDocument, Layer, Point, Rect, Size } from '../document/model.ts'
 import { clamp, cssMatrix, layout, project, type Camera } from './camera.ts'
@@ -18,13 +19,9 @@ function makePlane(texture: Texture, index: number) {
   return { texture, element, frame, slot: index }
 }
 
-function withinBudget(doc:ImageDocument) {
-  const total = doc.layers.reduce((n,l)=>n+Math.min(l.width,doc.width)*Math.min(l.height,doc.height),0)
-  return total <= 48_000_000
-}
-
 export function prepare(doc: ImageDocument) {
-  if (!withinBudget(doc)) throw new Error('Layers would need more than 48 megapixels. Reduce their size first.')
+  const pixels = doc.layers.reduce((n, l) => n + l.image.width * l.image.height, 0)
+  if (pixels > MAX_TOTAL_PIXELS) throw new Error('Layer images exceed 48 megapixels. Use fewer layers.')
   const textures = doc.layers.map(layer => texture(layer, doc)).filter(t => t !== null)
   if (!textures.length) throw new Error('No visible pixels inside this document.')
   const crops = new Map(textures.map(t => [t.layer.id, sourceCrop(t, doc)]))
@@ -120,7 +117,6 @@ export function createRenderer(host: HTMLDivElement, initial: ImageDocument, ass
   }
 
   function apply(doc: ImageDocument) {
-    if (!withinBudget(doc)) return false
     // Build the replacement offscreen. A failed decode or empty result must leave
     // both the current planes and their picking masks intact.
     const structural = doc.width !== committed.width || doc.height !== committed.height ||

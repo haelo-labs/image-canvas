@@ -22,16 +22,31 @@ update.beginPath()
 update.arc(120, 120, 120, 0, Math.PI * 2)
 update.fill()
 const edited = await photo(update.canvas)
+let calls = 0
+let failOnce = new URLSearchParams(location.search).has('hold')
 window.fetch = async (url, init) => {
   if (url !== '/api/canvas') throw new Error('Unexpected request in UI test')
   if (new Headers(init?.headers).get('X-Canvas-Status')) return Response.json({ configured: true })
   const request: RequestData = JSON.parse(String(init?.body))
+  document.querySelector('aside')!.textContent = 'TEST ONLY · simulated responses · ' + ++calls + ' calls'
   if (request.task === 'plan')
     return Response.json({
       text: JSON.stringify({ action: request.images.length ? 'layers' : 'image' }),
       assets: [],
     })
-  if (request.task === 'layers') return Response.json({ assets: [plate, part], text: '["Ground","Disc"]' })
+  if (request.task === 'layers') {
+    // ?hold simulates a local failure after the model produced valid layers.
+    const flat = document.querySelector<HTMLCanvasElement>('canvas.flat')
+    if (failOnce && flat) {
+      failOnce = false
+      const replace = flat.replaceWith
+      flat.replaceWith = () => {
+        flat.replaceWith = replace
+        throw new Error('Simulated display failure.')
+      }
+    }
+    return Response.json({ assets: [plate, part], text: '["Ground","Disc"]' })
+  }
   if (request.task === 'transparent') {
     // Deliberately return after cancellation to check revision protection.
     await new Promise((resolve) => setTimeout(resolve, 3000))

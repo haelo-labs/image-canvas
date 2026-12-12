@@ -4,22 +4,19 @@ import { paintable, type ImageDocument, type Layer, type Rect, type Size } from 
 import { bytes, decode, draw, rememberPNG } from '../document/raster.ts'
 import { changeText, openSVG, textStyle } from '../document/svg.ts'
 import { generate, photo, missingKey } from './client.ts'
-import { context, describe, geometry, localCommand, matchedRatio, planning, remove } from './intent.ts'
+import { context, describe, geometry, localCommand, matchedRatio, outputSize, planning, remove, simpleSeparation } from './intent.ts'
 import { clip, guide, maskPair, maskSize } from './masks.ts'
 import { parsePlan, type Asset, type Photo, type Plan, type RequestData, type Task } from './protocol.ts'
 
 export interface Options {
   prompt: string
-  mode: 'auto' | 'variation' | 'image' | 'transparent' | 'layers' | 'svg' | 'insert' | 'edit' | 'replace'
-  size: '1K' | '2K' | '4K'
-  ratio?: RequestData['ratio']
   references: Photo[]
-  strict: boolean
   mark?: { canvas: HTMLCanvasElement; kind: 'strict' | 'guide' | 'isolate' }
 }
 export interface Change {
   doc: ImageDocument
   target?: string
+  moved?: string
   reveal?: boolean
   label: string
 }
@@ -91,7 +88,7 @@ function extend(doc: ImageDocument, edge: Plan['edge']) {
 
 export async function makeEdit(job: Job): Promise<Change> {
   const { doc, layer, previous, signal, options, status } = job
-  const { prompt, mode, mark, references, strict } = options
+  const { prompt, mark, references } = options
   const owned = new Set<ImageBitmap>()
   function own(image: ImageBitmap) {
     owned.add(image)
@@ -125,29 +122,24 @@ export async function makeEdit(job: Job): Promise<Change> {
     })
   }
   try {
-    if (doc && !previous && !mark && mode === 'auto' && !references.length) {
+    if (doc && !previous && !mark && !references.length) {
       const result = localCommand(prompt, doc, layer)
-      if (result) return finish(result, 'Layer updated', layer?.id)
+      if (result) return { ...finish(result, 'Layer updated', layer?.id), moved: layer?.id }
     }
     if (!job.configured) throw new Error(missingKey)
-    const size = options.size
     if (mark) {
       const { width, height } = mark.canvas
       if (!alphaBounds(mark.canvas.getContext('2d')!.getImageData(0, 0, width, height).data, width, height))
         throw new Error('Tap or paint an area first.')
     }
-    const base = doc && flatten(doc)
-    const scene = base && (await photo(base))
+    const directSplit = doc && !previous && !mark && simpleSeparation(prompt)
+    if (directSplit && doc.layers.filter(paintable).length > 1 && !layer)
+      throw new Error('Select the layer you want to separate.')
+    const base = doc && !directSplit ? flatten(doc) : undefined
     let plan: Plan
     if (previous) plan = { action: 'edit' }
     else if (mark) plan = { action: mark.kind === 'isolate' ? 'layers' : 'edit' }
-    else if (mode === 'variation')
-      plan = {
-        action: 'edit',
-        direction:
-          'Create one distinct variation with a fresh visual treatment while preserving subject identity and layout.',
-      }
-    else if (mode !== 'auto') plan = { action: mode }
+    else if (directSplit) plan = { action: 'layers' }
     else {
       status(doc ? 'Reading the scene and your edit…' : 'Planning the composition…')
       const response = await generate(
@@ -163,6 +155,8 @@ export async function makeEdit(job: Job): Promise<Change> {
     signal.throwIfAborted()
     const { action } = plan
     const active = doc?.layers.filter(paintable) ?? []
+    if (doc && doc.layers.length >= MAX_LAYERS && (mark || ['insert', 'transparent', 'extend', 'layers'].includes(action)))
+      throw new Error('This document already has 48 layers. Remove a layer before adding more.')
     const selected =
       mark || plan.target === 'scene' ? undefined : plan.target ? active.find((l) => l.id === plan.target) : layer
     if (
@@ -192,7 +186,10 @@ export async function makeEdit(job: Job): Promise<Change> {
       message: string,
       ratio?: RequestData['ratio'],
     ) {
-      status(message)
+      const source = selected && !['insert', 'extend', 'svg'].includes(action) ? selected.image : doc
+      const count = action === 'layers' ? plan.names?.length ?? 6 : active.length
+      const size = outputSize(task, prompt, source, count, !!previous)
+      status(task === 'layers' ? message + ' Each layer is billed separately.' : message)
       const images = [...inputs, ...references]
       if (images.length > 14) throw new Error('Remove a reference or edit a smaller group of layers.')
       const result = await generate(
@@ -201,7 +198,7 @@ export async function makeEdit(job: Job): Promise<Change> {
           images,
           ratio,
           prompt: brief + '\n' + instruction,
-          size: ['layers', 'svg', 'mask'].includes(task) && size === '4K' ? '2K' : size,
+          size,
         },
         signal,
       )
@@ -211,13 +208,23 @@ export async function makeEdit(job: Job): Promise<Change> {
     }
     const save = (next: ImageDocument, label: string, id?: string, reveal = false) =>
       finish(context(next, prompt, plan), label, id, reveal)
+    if (doc && action === 'position' && selected) {
+      const { x, y, width, height, z } = plan
+      return { ...save(geometry(doc, selected.id, { x, y, width, height, z }), 'Layer positioned', selected.id), moved: selected.id }
+    }
+    if (doc && action === 'text' && selected && textStyle(selected)) {
+      const next = await changeText(selected, plan)
+      own(next.image)
+      return save(spliceLayers(doc, selected, [next]), 'Text updated', selected.id)
+    }
+    if (doc && action === 'remove' && selected && active.length > 1) return save(remove(doc, selected), 'Layer removed')
     if (action === 'svg') {
       const result = await render(
         'svg',
         'Produce a self-contained SVG with named groups, editable live text and embedded raster plates. Use inline presentation attributes, paths and shapes. No CSS stylesheets, links, fonts to download, effects, scripts or external resources.',
-        scene ? [scene] : [],
+        base ? [await photo(base)] : [],
         'Building editable type and graphics…',
-        doc ? matchedRatio(doc) : options.ratio,
+        doc ? matchedRatio(doc) : plan.ratio,
       )
       const graphic = await openSVG(new TextDecoder().decode(bytes(result.assets[0].data)), doc?.name ?? 'Graphic')
       graphic.layers.forEach((l) => own(l.image))
@@ -261,7 +268,7 @@ export async function makeEdit(job: Job): Promise<Change> {
           .join(' '),
         inputs,
         doc ? 'Separating objects and rebuilding hidden areas…' : 'Creating the layered composition…',
-        target ? matchedRatio(target.image) : options.ratio,
+        target ? matchedRatio(target.image) : plan.ratio,
       )
       let names = plan.names ?? []
       try {
@@ -311,16 +318,16 @@ export async function makeEdit(job: Job): Promise<Change> {
           : { width: first!.width, height: first!.height, name: 'Layered scene', layers }
       return save(next, 'Layers ready', layers.at(-1)?.id, true)
     }
-    if (!doc || !scene || !base) {
+    if (!doc || !base) {
       if (!['image', 'transparent'].includes(action))
-        throw new Error('Choose an output format for the new composition.')
+        throw new Error('Describe the image you want to create or open a photo to edit first.')
       const isolated = action === 'transparent'
       const result = await render(
         isolated ? 'transparent' : 'image',
         isolated ? 'Generate one isolated subject on true alpha.' : 'Generate one finished image.',
         [],
         'Generating the image…',
-        options.ratio,
+        plan.ratio,
       )
       const image = await load(result.assets[0])
       if (isolated && !coverage(image).transparent) throw new Error(shape)
@@ -331,6 +338,14 @@ export async function makeEdit(job: Job): Promise<Change> {
       )
     }
 
+    const scene = previous ? await photo(base, 1280, true) : await photo(base)
+    if (action === 'variation' && plan.ratio && plan.ratio !== matchedRatio(doc) && !selected) {
+      const result = await render('image', 'Reframe the entire scene as one new variation. Preserve identity and style.',
+        [scene], 'Reframing the scene…', plan.ratio)
+      const image = await load(result.assets[0])
+      return save({ name: doc.name, width: image.width, height: image.height, layers: [layerFrom(image, doc.name)] },
+        'Reframed as one image. Undo restores the previous layers.')
+    }
     if (mark && mark.kind !== 'isolate') {
       const hard = mark.kind === 'strict'
       const inputs = hard
@@ -362,17 +377,6 @@ export async function makeEdit(job: Job): Promise<Change> {
       const part = await cutout(patch, whole(doc), hard ? 'Region edit' : 'Guided edit', false)
       return save({ ...doc, layers: [...doc.layers, part] }, 'Raster patch added', part.id)
     }
-    if (action === 'position' && selected) {
-      const { x, y, width, height, z } = plan
-      return save(geometry(doc, selected.id, { x, y, width, height, z }), 'Layer positioned', selected.id)
-    }
-    if (action === 'text' && selected && textStyle(selected)) {
-      const next = await changeText(selected, plan)
-      own(next.image)
-      return save(spliceLayers(doc, selected, [next]), 'Text updated', selected.id)
-    }
-    if (action === 'remove' && selected && active.length > 1) return save(remove(doc, selected), 'Layer removed')
-
     if (action === 'insert' || action === 'transparent') {
       const result = await render(
         'transparent',
@@ -420,7 +424,7 @@ export async function makeEdit(job: Job): Promise<Change> {
       const alpha = coverage(image)
       const isolated = !!alpha.transparent
       let output: ImageBitmap
-      if (strict && isolated && !previous && action !== 'replace') {
+      if (plan.keepSilhouette && isolated && !previous && action !== 'replace') {
         const native = draw(image, image).canvas
         const inputs = await Promise.all(maskPair(native, native, true).map((c) => photo(c, 8192)))
         const result = await render(
@@ -435,7 +439,7 @@ export async function makeEdit(job: Job): Promise<Change> {
       } else {
         const inputs = [await photo(image)]
         if (active.length > 1 || previous) inputs.push(scene)
-        if (previous) inputs.push(await photo(flatten(previous)))
+        if (previous) inputs.push(await photo(flatten(previous), 1280, true))
         const result = await render(
           isolated ? 'transparent' : 'image',
           [

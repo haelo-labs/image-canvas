@@ -1,30 +1,26 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   Brush,
-  ChevronDown,
   Eraser,
   ImagePlus,
   FolderOpen,
   Layers,
   MousePointer2,
   Plus,
-  SlidersHorizontal,
   Sparkles,
   Square,
   Type,
   X,
   Trash2,
-  Scan,
 } from 'lucide-react'
 import type { ImageDocument, Layer } from '../document/model.ts'
 import { textStyle } from '../document/svg.ts'
-import { ratios, type Photo } from '../ai/protocol.ts'
+import type { Photo } from '../ai/protocol.ts'
 import { photo } from '../ai/client.ts'
 import { openPhoto } from '../document/photo.ts'
 import type { Options } from '../ai/edit.ts'
 import { Menu } from './Menu.tsx'
 
-type Mode = Options['mode']
 export type Mark = NonNullable<Options['mark']>
 interface Props {
   open: () => void
@@ -36,8 +32,6 @@ interface Props {
   cancel: () => void
   submit: (options: Options) => Promise<boolean>
   error: (message: string) => void
-  auto: boolean
-  toggle: (value: boolean) => void
   mark?: Mark
   markArea: (kind?: Mark['kind']) => void
   brush: { radius: number; erase: boolean }
@@ -45,17 +39,6 @@ interface Props {
   editText: (layer: Layer, style: NonNullable<ReturnType<typeof textStyle>>) => void
   shadow: (value: Layer['shadow']) => void
   remove: () => void
-}
-const labels: Record<Mode, string> = {
-  auto: 'Auto',
-  variation: 'Variation',
-  image: 'Image',
-  transparent: 'Transparent asset',
-  layers: 'Separate layers',
-  svg: 'Editable SVG',
-  insert: 'Insert object',
-  edit: 'Edit',
-  replace: 'Replace object',
 }
 function ShadowControl({ layer, apply }: { layer: Layer; apply: Props['shadow'] }) {
   const [light, set] = useState(layer.shadow ?? { lightX: 0.15, lightY: 0.08, strength: 0.32 })
@@ -146,39 +129,15 @@ export function Prompt(props: Props) {
   const [prompt, setPrompt] = useState('')
   const [refs, setRefs] = useState<Photo[]>([])
   const [adding, setAdding] = useState(false)
-  const [mode, setMode] = useState<Mode>('auto')
-  const [ratio, setRatio] = useState<Options['ratio']>()
-  const [size, setSize] = useState<Options['size']>('1K')
-  const [strict, setStrict] = useState(false)
   const file = useRef<HTMLInputElement>(null)
   const field = useRef<HTMLTextAreaElement>(null)
-  const modes: Mode[] = doc
-    ? ['auto', 'edit', 'variation', 'layers', 'insert', ...(layer ? ['replace' as const] : []), 'svg']
-    : ['auto', 'image', 'transparent', 'layers', 'svg']
-  const choice = modes.includes(mode) && !mark ? mode : 'auto'
-  const capped = !!mark || ['layers', 'svg'].includes(choice) || (!!layer && strict)
-  const selectedSize = size === '4K' && capped ? '2K' : size
-  const action =
-    mark?.kind === 'isolate'
-      ? 'Isolate'
-      : choice === 'layers' && doc
-        ? 'Separate'
-        : doc
-          ? choice === 'auto'
-            ? 'Apply'
-            : labels[choice].split(' ')[0]
-          : 'Generate'
-  const target = mark ? { strict: 'Paint', guide: 'Guide', isolate: 'Point' }[mark.kind] : layer?.name || 'Scene'
+  const action = mark?.kind === 'isolate' ? 'Isolate' : doc ? 'Apply' : 'Generate'
   const live = textStyle(layer)
   useEffect(() => {
     const el = field.current!
     el.style.height = 'auto'
     el.style.height = el.scrollHeight + 'px'
   }, [prompt])
-  useEffect(() => {
-    setMode('auto')
-    setStrict(false)
-  }, [layer?.id, !!doc])
   async function attach(files: File[]) {
     if (refs.length + files.length > 8) return props.error('Attach up to eight references.')
     setAdding(true)
@@ -203,35 +162,16 @@ export function Prompt(props: Props) {
   }
   async function submit() {
     if (pending || adding) return
-    const text =
-      prompt.trim() ||
-      (mark?.kind === 'isolate'
-        ? 'Extract the indicated object and reconstruct what is behind it.'
-        : doc && choice === 'variation'
-          ? 'Create a new variation of this image.'
-          : doc && choice === 'layers'
-            ? 'Separate the image into meaningful editable layers.'
-            : doc && choice === 'svg'
-              ? 'Convert this composition to an editable layered graphic.'
-              : '')
+    const text = prompt.trim() || (mark?.kind === 'isolate'
+      ? 'Extract the indicated object and reconstruct what is behind it.'
+      : '')
     if (!text) {
       field.current?.focus()
       return
     }
     const saved = prompt
-    const ok = await props.submit({
-      prompt: text,
-      mode: choice,
-      size: selectedSize,
-      ratio,
-      references: refs,
-      strict: !!layer && strict,
-      mark,
-    })
-    if (ok) {
-      setPrompt((value) => (value === saved ? '' : value))
-      setMode('auto')
-    }
+    const ok = await props.submit({ prompt: text, references: refs, mark })
+    if (ok) setPrompt((value) => (value === saved ? '' : value))
   }
   return (
     <>
@@ -298,7 +238,7 @@ export function Prompt(props: Props) {
             e.target.value = ''
           }}
         />
-        <Menu title="Open or attach" icon={<Plus size={21} />} className="icon attach">
+        <Menu title="Open, attach or mark an area" icon={<Plus size={21} />} className="icon attach">
           <button onClick={props.open}>
             <FolderOpen />
             Open document
@@ -307,64 +247,54 @@ export function Prompt(props: Props) {
             <ImagePlus />
             Add references
           </button>
-        </Menu>
-        {doc && (
-          <Menu
-            title={'Target · ' + target}
-            className="target"
-            side="target-menu"
-            icon={
-              <>
-                {mark ? <Brush size={15} /> : layer ? <Layers size={15} /> : <Scan size={15} />}
-                <span>{target}</span>
-                <ChevronDown size={12} />
-              </>
-            }
-          >
-            <button
-              onClick={() => {
-                props.markArea()
-                props.selectScene()
-              }}
-            >
-              <Scan />
-              Entire scene
-            </button>
-            {doc.layers.length === 1 && (
-              <button onClick={() => props.markArea('isolate')}>
-                <MousePointer2 />
-                Point to isolate
+          {doc && !mark && (
+            <>
+              <hr />
+              {doc.layers.length === 1 && (
+                <button onClick={() => props.markArea('isolate')}>
+                  <MousePointer2 />
+                  Point to isolate
+                </button>
+              )}
+              <button onClick={() => props.markArea('strict')}>
+                <Brush />
+                Paint a strict region
               </button>
-            )}
-            <button onClick={() => props.markArea('strict')}>
-              <Brush />
-              Paint a strict region
-            </button>
-            <button onClick={() => props.markArea('guide')}>
-              <Sparkles />
-              Sketch a scene guide
-            </button>
-            {layer && !mark && (
-              <>
-                <hr />
-                <label>
-                  Keep silhouette
-                  <input type="checkbox" checked={strict} onChange={(e) => setStrict(e.target.checked)} />
-                </label>
-                {live && <EditType key={layer.id + JSON.stringify(live)} layer={layer} apply={props.editText} />}
-                <details className="shadow-settings">
-                  <summary>Dynamic shadow</summary>
-                  <ShadowControl key={layer.id + JSON.stringify(layer.shadow)} layer={layer} apply={props.shadow} />
-                </details>
-                {doc.layers.length > 1 && (
-                  <button onClick={props.remove}>
-                    <Trash2 />
-                    Remove layer
-                  </button>
-                )}
-              </>
-            )}
-          </Menu>
+              <button onClick={() => props.markArea('guide')}>
+                <Sparkles />
+                Sketch a scene guide
+              </button>
+            </>
+          )}
+          {doc && layer && (
+            <>
+              <hr />
+              <p>{layer.name}</p>
+              {live && <EditType key={layer.id + JSON.stringify(live)} layer={layer} apply={props.editText} />}
+              <details className="shadow-settings">
+                <summary>Dynamic shadow</summary>
+                <ShadowControl key={layer.id + JSON.stringify(layer.shadow)} layer={layer} apply={props.shadow} />
+              </details>
+              {doc.layers.length > 1 && (
+                <button onClick={props.remove}>
+                  <Trash2 />
+                  Remove layer
+                </button>
+              )}
+            </>
+          )}
+        </Menu>
+        {layer && (
+          <button
+            className="target"
+            title="Clear selection to edit the entire scene"
+            aria-label={'Clear selection · ' + layer.name}
+            onClick={props.selectScene}
+          >
+            <Layers size={15} />
+            <span>{layer.name}</span>
+            <X size={12} />
+          </button>
         )}
         <textarea
           ref={field}
@@ -389,78 +319,11 @@ export function Prompt(props: Props) {
             }
           }}
         />
-        <Menu
-          title="Creation settings"
-          side="settings"
-          className={'icon ' + (props.auto || choice !== 'auto' ? 'accent' : '')}
-          icon={<SlidersHorizontal size={17} />}
-        >
-          {!mark && (
-            <label>
-              Operation
-              <select value={choice} onChange={(e) => setMode(e.target.value as Mode)}>
-                {modes.map((m) => (
-                  <option key={m} value={m}>
-                    {!doc && m === 'layers' ? 'Layered image' : labels[m]}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {!doc && (
-            <label>
-              Aspect ratio
-              <select
-                value={ratio ?? ''}
-                onChange={(e) => setRatio((e.target.value as Options['ratio']) || undefined)}
-              >
-                <option value="">From prompt</option>
-                {ratios.map((r) => (
-                  <option key={r}>{r}</option>
-                ))}
-              </select>
-            </label>
-          )}
-          <label>
-            Resolution
-            <select
-              disabled={mark?.kind === 'strict'}
-              value={selectedSize}
-              onChange={(e) => setSize(e.target.value as Options['size'])}
-            >
-              <option>1K</option>
-              <option>2K</option>
-              {!capped && <option>4K</option>}
-            </select>
-          </label>
-          {doc && (
-            <label>
-              Auto-refine moves
-              <input
-                type="checkbox"
-                checked={props.auto}
-                disabled={!ready}
-                onChange={(e) => props.toggle(e.target.checked)}
-              />
-            </label>
-          )}
-          <hr />
-          <p>
-            {ready
-              ? 'Nano Banana 3 · Paid requests. Auto uses Gemini 4 Neon for planning. Layers are billed individually.'
-              : 'Local mode · Configure GEMINI_API_KEY to use AI.'}
-          </p>
-          {capped && <p>Layers, SVG and masks use up to 2K.</p>}
-          {doc && <p>Auto-refine sends the scene after each significant raster move and uses a paid 1K request.</p>}
-          {choice === 'svg' && doc && (
-            <p>Creates a new version of the entire scene. Undo restores the previous layers.</p>
-          )}
-        </Menu>
         <div className="generation">
           <button
             type="button"
             className={pending ? 'stop' : ready || prompt ? 'active' : ''}
-            title={!ready ? 'Local mode · Add GEMINI_API_KEY to enable AI' : undefined}
+            title={pending ? 'Cancel request' : ready ? 'AI edits use paid requests. Each generated layer is billed separately.' : 'Local mode · Add GEMINI_API_KEY to enable AI'}
             aria-label={pending ? 'Cancel request' : action}
             onClick={pending ? props.cancel : submit}
             disabled={adding && !pending}

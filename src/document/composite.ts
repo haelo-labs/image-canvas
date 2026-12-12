@@ -68,13 +68,18 @@ export function alphaBounds(pixels: Uint8ClampedArray, w: number, h: number): Re
 export function sourceCrop(t: Texture, doc: ImageDocument): Rect {
   const { layer } = t
   const { width, height } = layer.image
-  let box = { x: t.x - layer.x, y: t.y - layer.y, width: t.width, height: t.height }
-  if (layer.x < 0 || layer.y < 0 || layer.x + layer.width > doc.width || layer.y + layer.height > doc.height ||
-      width !== layer.width || height !== layer.height) {
-    const ctx = surface(width, height)
-    ctx.drawImage(layer.image, 0, 0)
-    box = alphaBounds(ctx.getImageData(0, 0, width, height).data, width, height) ?? box
+  if (layer.x >= 0 && layer.y >= 0 && layer.x + layer.width <= doc.width && layer.y + layer.height <= doc.height &&
+      width <= layer.width && height <= layer.height) {
+    return {
+      x: (t.x - layer.x) / layer.width, y: (t.y - layer.y) / layer.height,
+      width: t.width / layer.width, height: t.height / layer.height,
+    }
   }
+  const ctx = surface(width, height)
+  ctx.drawImage(layer.image, 0, 0)
+  const box = alphaBounds(ctx.getImageData(0, 0, width, height).data, width, height)
+  ctx.canvas.width = 0
+  if (!box) return { x: 0, y: 0, width: 1, height: 1 }
   return { x: box.x / width, y: box.y / height, width: box.width / width, height: box.height / height }
 }
 
@@ -82,11 +87,20 @@ export function sourceCrop(t: Texture, doc: ImageDocument): Rect {
 export function texture(layer: Layer, doc: ImageDocument): Texture | null {
   if (!paintable(layer)) return null
   const x = Math.max(0, layer.x), y = Math.max(0, layer.y)
-  const w = Math.min(doc.width, layer.x + layer.width) - x
-  const h = Math.min(doc.height, layer.y + layer.height) - y
-  if (w <= 0 || h <= 0) return null
+  const visibleWidth = Math.min(doc.width, layer.x + layer.width) - x
+  const visibleHeight = Math.min(doc.height, layer.y + layer.height) - y
+  if (visibleWidth <= 0 || visibleHeight <= 0) return null
+  // Keep the plane and its mask at most as large as the source bitmap. A 1K
+  // plate on a 24 MP photo still covers the full document in canvas coordinates.
+  const w = Math.min(visibleWidth, Math.ceil(visibleWidth * layer.image.width / layer.width))
+  const h = Math.min(visibleHeight, Math.ceil(visibleHeight * layer.image.height / layer.height))
+  const sx = visibleWidth / w, sy = visibleHeight / h
   const ctx = surface(w, h)
-  ctx.drawImage(layer.image, layer.x - x, layer.y - y, layer.width, layer.height)
+  const render = (left: number, top: number) => {
+    ctx.setTransform(1 / sx, 0, 0, 1 / sy, -left, -top)
+    ctx.drawImage(layer.image, layer.x - x, layer.y - y, layer.width, layer.height)
+  }
+  render(0, 0)
   const pixels = ctx.getImageData(0, 0, w, h).data
   const bounds = alphaBounds(pixels, w, h)
   if (!bounds) return null
@@ -98,7 +112,7 @@ export function texture(layer: Layer, doc: ImageDocument): Texture | null {
   if (width !== w || height !== h) {
     ctx.canvas.width = width
     ctx.canvas.height = height
-    ctx.drawImage(layer.image, layer.x - x - left, layer.y - y - top, layer.width, layer.height)
+    render(left, top)
   }
-  return { layer, canvas: ctx.canvas, x: x + left, y: y + top, width, height, alpha }
+  return { layer, canvas: ctx.canvas, x: x + left * sx, y: y + top * sy, width: width * sx, height: height * sy, alpha }
 }

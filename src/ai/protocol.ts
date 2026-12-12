@@ -30,6 +30,7 @@ export type RequestData = {
 export type Result = { assets: Asset[]; text: string }
 export const actions = [
   'image',
+  'variation',
   'transparent',
   'layers',
   'svg',
@@ -43,6 +44,8 @@ export const actions = [
 ] as const
 export interface Plan {
   action: (typeof actions)[number]
+  ratio?: RequestData['ratio']
+  keepSilhouette?: boolean
   target?: string
   names?: string[]
   observed?: string
@@ -66,6 +69,8 @@ export const planSchema = {
   type: 'object',
   properties: {
     action: { ...str, enum: actions },
+    ratio: { ...str, enum: ratios },
+    keepSilhouette: { type: 'boolean' },
     target: str,
     names: { type: 'array', items: str },
     observed: str,
@@ -87,7 +92,7 @@ export const planSchema = {
 
 export function parsePlan(text: string): Plan {
   const invalid = new Error(
-    'The editing plan was incomplete. Try a more specific instruction or choose an operation.',
+    'The editing plan was incomplete. Try describing the edit in more detail.',
   )
   let p
   try {
@@ -98,7 +103,11 @@ export function parsePlan(text: string): Plan {
   if (!p || !actions.includes(p.action)) throw invalid
   for (const [k, v] of Object.entries(p)) {
     if (!Object.hasOwn(planSchema.properties, k)) throw invalid
-    if (k === 'names') {
+    if (k === 'ratio') {
+      if (!ratios.includes(p.ratio)) throw invalid
+    } else if (k === 'keepSilhouette') {
+      if (typeof v !== 'boolean') throw invalid
+    } else if (k === 'names') {
       if (!Array.isArray(v) || v.length > 48 || v.some((s) => typeof s !== 'string' || s.length > 255))
         throw invalid
     } else if (['x', 'y', 'width', 'height', 'z'].includes(k)) {

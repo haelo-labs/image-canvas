@@ -468,3 +468,25 @@ test('atomic replacements update the plane count and cannot override newer geome
   editor.position('b',{x:20})
   assert(!editor.replace(parts,before))
 })
+
+test('a finished result waits for navigation without applying over a newer edit', async t => {
+  const { editor, state, send } = setup(t, 1)
+  editor.position('a', { width: 800 })
+  const base = state.edits.at(-1)!
+  const result = { ...base, layers: [...base.layers, { ...base.layers[0], id: 'b' }] }
+  const gate = new AbortController()
+  send('pointerdown', { button: 1 })
+  const apply = editor.whenIdle(gate.signal)!.then(() => editor.replace(base, result, 'b', true))
+  send('pointermove', { clientX: 450 })
+  assert.equal(state.edits.length, 1)
+  send('pointerup', { clientX: 450 })
+  assert(await apply)
+  assert.equal(state.edits.length, 2)
+  send('pointerdown')
+  const aborted = editor.whenIdle(gate.signal)
+  gate.abort()
+  await aborted
+  send('pointerup')
+  assert.equal(editor.whenIdle(new AbortController().signal), undefined)
+  assert(!editor.replace(base, result))
+})

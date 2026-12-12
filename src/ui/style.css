@@ -54,6 +54,8 @@ header {
   min-width: 0;
   white-space: nowrap;
 }
+.wordmark { white-space: normal }
+.wordmark span { font-weight: 400; color: #99999f; white-space: nowrap }
 .file-name, .hint strong { text-overflow: ellipsis; overflow: hidden; white-space: nowrap }
 .actions { gap: 10px; pointer-events: auto }
 .sample, .fit {
@@ -66,7 +68,7 @@ header {
   background: #ffffff0a;
   border: 1px solid #ffffff1a;
 }
-.sample { padding: 0 15px 0 6px }
+.sample { padding: 0 15px 0 6px; white-space: nowrap }
 .sample img { width: 32px; height: 23px; object-fit: cover; border-radius: 16px }
 .sample:hover, .fit:hover { background: #ffffff15; border-color: #ffffff30; color: white }
 .fit { padding: 0 13px; font-variant-numeric: tabular-nums }
@@ -255,7 +257,7 @@ textarea::placeholder { color: #97979f }
   box-shadow: 0 0 0 var(--line) #ffffffee;
 }
 .frame.over { background: #ffffff12 }
-.plane canvas { display: block }
+.plane canvas { display: block; width: 100%; height: 100% }
 .flat-hover { box-shadow: 0 0 0 var(--line) #ffffff85 }
 .workspace:has(.resize-handle:hover) .flat-hover { visibility: hidden }
 .selection::after {
@@ -392,6 +394,8 @@ textarea::placeholder { color: #97979f }
 .order-menu button:disabled { opacity: .4; background: none }
 .error {
   pointer-events: auto;
+  flex-wrap: wrap;
+  justify-content: center;
   white-space: normal;
   background: #302125;
   padding: 5px 5px 5px 16px;
@@ -450,9 +454,16 @@ dd { color: #b5b5bf; margin: 0; text-align: right }
   .prompt { padding: 6px }
   .invitation, .atmosphere { top: 43% }
 }
-@media (max-width: 355px) {
+@media (max-width: 430px) {
   .sample img { display: none }
   .sample { padding: 0 10px }
+  .app:not(.editing) header { gap: 6px }
+}
+@media (max-width: 380px) {
+  .app:not(.editing) header { left: 12px; right: 5px }
+  .app:not(.editing) .brand { gap: 5px }
+  .wordmark { font-size: clamp(12px, 4vw - 1px, 14px) }
+  .sample { padding: 0 6px }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important }
@@ -475,8 +486,9 @@ dd { color: #b5b5bf; margin: 0; text-align: right }
 .menu summary::-webkit-details-marker { display:none }
 .menu summary:focus-visible { outline:2px solid #c5bef8; outline-offset:3px }
 .menu { flex-shrink:0; pointer-events:auto; align-self:center }
-.menu[open] summary, .accent { color:#d3cbff; background:#c5bef81c }
+.menu[open] summary { color:#d3cbff; background:#c5bef81c }
 .target {
+  flex-shrink:0;
   height:36px;
   max-width:142px;
   white-space:nowrap;
@@ -489,6 +501,7 @@ dd { color: #b5b5bf; margin: 0; text-align: right }
   gap:6px;
 }
 .target:hover { background:#c5bef822 }
+.target svg { flex-shrink:0 }
 .target span { overflow:hidden; text-overflow:ellipsis }
 .popover {
   position:absolute;
@@ -507,7 +520,7 @@ dd { color: #b5b5bf; margin: 0; text-align: right }
   overflow:auto;
   max-height: min(60dvh,430px);
 }
-.settings .popover,.export .popover { left:auto;right:0 }
+.export .popover { left:auto;right:0 }
 .export .popover { top:calc(100% + 10px); bottom:auto }
 .popover label,.popover button {
   display:flex;
@@ -558,6 +571,7 @@ input { accent-color:#c5bef8 }
   animation:appear .2s ease-out;
 }
 .notice button,.error button:not(.icon) { color:#dad2ff; font-weight:550; padding:5px 3px }
+.error button { flex-shrink:0; white-space:nowrap }
 .notice button:hover { color:white }
 .notice.working svg { animation:pulse 1.8s ease-in-out infinite alternate; color:#c5bef8 }
 @keyframes pulse { from { opacity:.4; scale:.86 } to { opacity:1; scale:1.06 } }
@@ -574,7 +588,7 @@ input { accent-color:#c5bef8 }
 .refs svg { position:absolute; right:1px; top:1px; background:#101014aa; border-radius:9px }
 @media (max-width:680px) {
   .prompt { gap:3px }
-  .target { width:42px; gap:2px }
+  .target { width:42px; gap:2px; padding:0 6px }
   .target span { display:none }
   .editing .actions { gap:0 }
   .editing .brand { gap:5px }

@@ -9,7 +9,7 @@ import { configured, upscale } from './ai/client.ts'
 import { discard, makeEdit, type Change, type Options } from './ai/edit.ts'
 import { meaningful, remove } from './ai/intent.ts'
 import { flatten, surface } from './document/composite.ts'
-import { download, exportFile } from './document/export.ts'
+import { archive, download, exportFile } from './document/export.ts'
 import { changeText } from './document/svg.ts'
 import { Export } from './ui/Export.tsx'
 import { Prompt, type Mark } from './ui/Prompt.tsx'
@@ -22,6 +22,7 @@ import thumb from './assets/last-light.webp'
 import sampleZip from './assets/last-light.zip?url'
 
 const accept = 'image/*,.heic,.heif,.avif,.jxl,.tif,.tiff,.svg,.zip'
+const waitingForMove = 'Matching light and shadows soon · Paid AI edit'
 type Session = {
   document: ImageDocument
   original?: ImportedDocument['original']
@@ -104,7 +105,6 @@ export default function App() {
   const [error, setError] = useState('')
   const depth = useRef(0)
   const [ready, setReady] = useState(false)
-  const [auto, setAuto] = useState(false)
   const [progress, setProgress] = useState('')
   const [done, setDone] = useState('')
   const [before, setBefore] = useState(false)
@@ -114,15 +114,25 @@ export default function App() {
   const [workspace, setWorkspace] = useState(0)
   const [, refresh] = useState(0)
   const active = useRef<AbortController | null>(null)
+  const queuedMove = useRef<{ id: string; previous: ImageDocument } | null>(null)
   const retry = useRef<(() => void) | null>(null)
+  const pendingResult = useRef<{ result: Change; base?: ImageDocument } | null>(null)
   const change = useRef<(d: ImageDocument, old: ImageDocument, id?: string) => void>(() => {})
   const sessionDoc = blank ? undefined : session?.document
+  const running = !!progress && progress !== waitingForMove
   const layer = sessionDoc?.layers.find((l) => l.id === info?.id)
   const open = () => {
     if (!busy) inputRef.current?.click()
   }
 
+  function clearResult() {
+    const saved = pendingResult.current
+    pendingResult.current = null
+    if (saved) discard(saved.result.doc, saved.base)
+  }
   function cancel() {
+    clearResult()
+    queuedMove.current = null
     active.current?.abort()
     active.current = null
     retry.current = null
@@ -134,7 +144,10 @@ export default function App() {
 
   useEffect(() => {
     void configured().then(setReady)
-    return () => active.current?.abort()
+    return () => {
+      active.current?.abort()
+      clearResult()
+    }
   }, [])
 
   useLayoutEffect(() => {
@@ -224,7 +237,6 @@ export default function App() {
     setPicker(null)
     setBlank(false)
     setMark(undefined)
-    setAuto(false)
     setSession({ document, original, assets, generated, reveal, generation: crypto.randomUUID() })
     if (original && (original.width !== document.width || original.height !== document.height))
       setDone(`Opened a ${document.width} × ${document.height} working copy. Original available in Export.`)
@@ -236,7 +248,8 @@ export default function App() {
     work: (signal: AbortSignal, status: (s: string) => void) => Promise<Change | void>,
     base = sessionDoc,
   ) {
-    if (busy) return false
+    // A new explicit action can supersede an unsent lighting adjustment.
+    if (busy || (active.current && !queuedMove.current)) return false
     cancel()
     const token = new AbortController()
     active.current = token
@@ -250,10 +263,21 @@ export default function App() {
       result = await work(token.signal, status)
       if (!current()) return false
       if (result) {
+        const editor = controller.current
+        const idle = base && editor?.whenIdle(token.signal)
+        if (idle) {
+          status('Result ready. Release to apply…')
+          await idle
+          if (!current()) return false
+        }
         active.current = null
         if (!base) showDocument(result.doc, true, result.reveal)
-        else if (!controller.current?.replace(base, result.doc, result.target, result.reveal))
-          throw new Error('The canvas changed. Finish your edit and try again.')
+        else if (
+          !editor ||
+          editor !== controller.current ||
+          !editor.replace(base, result.doc, result.target, result.reveal, result.moved)
+        )
+          throw new Error('The result couldn’t be applied to this version.')
         setDone(result.label)
         setMark(undefined)
         result = undefined
@@ -261,11 +285,17 @@ export default function App() {
       return true
     } catch (e) {
       if (token.signal.aborted) return false
-      setError(
-        e instanceof Error && !(e instanceof DOMException)
-          ? e.message
-          : 'Couldn’t process this image. Try a different size.',
-      )
+      const message = e instanceof Error && !(e instanceof DOMException) ? e.message : 'Couldn’t process this image.'
+      if (result) {
+        // The model has finished. Hold this exact document until the user applies,
+        // saves, dismisses or supersedes it. Never replay a paid request here.
+        pendingResult.current = { result, base }
+        result = undefined
+        setError(message + ' Result kept locally.')
+        // Clear the submitted prompt so Enter can't accidentally regenerate it.
+        return true
+      }
+      setError(message)
       if (ready)
         retry.current = () => {
           void run(work, base)
@@ -279,27 +309,46 @@ export default function App() {
       }
     }
   }
+  function applySaved() {
+    const saved = pendingResult.current
+    if (!saved || busy || active.current) return
+    pendingResult.current = null
+    void run(async () => saved.result, saved.base)
+  }
+  async function saveResult() {
+    const saved = pendingResult.current
+    if (!saved) return
+    try {
+      const file = await archive(saved.result.doc)
+      if (pendingResult.current === saved) download(file, saved.result.doc.name + '-result.zip')
+    } catch (e) {
+      if (pendingResult.current === saved)
+        setError(e instanceof Error ? e.message : 'Couldn’t save the result.')
+    }
+  }
   function submit(options: Options) {
     return run((signal, status) => makeEdit({ doc: sessionDoc, layer, options, configured: ready, signal, status }))
   }
   useLayoutEffect(() => {
     change.current = (next, old, id) => {
+      // Combine consecutive drags of the same layer. Moving back to the
+      // starting point before dispatch should cost nothing.
+      const queued = queuedMove.current
+      const previous = queued && queued.id === id ? queued.previous : old
       cancel()
       setMark(undefined)
       refresh((n) => n + 1)
-      if (id && auto && ready && meaningful(old, next, id)) {
+      if (id && ready && meaningful(previous, next, id)) {
         const subject = next.layers.find((l) => l.id === id)
         const options: Options = {
           prompt: 'Integrate the moved subject into its new placement.',
-          mode: 'edit',
-          size: '1K',
           references: [],
-          strict: false,
         }
         void run(async (signal, status) => {
-          status('Waiting to refine placement…')
+          queuedMove.current = { id, previous }
+          status(waitingForMove)
           await new Promise<void>((resolve, reject) => {
-            const timer = setTimeout(resolve, 950)
+            const timer = setTimeout(resolve, 2000)
             signal.addEventListener(
               'abort',
               () => {
@@ -309,7 +358,11 @@ export default function App() {
               { once: true },
             )
           })
-          return makeEdit({ doc: next, layer: subject, previous: old, options, configured: ready, signal, status })
+          await controller.current?.whenIdle(signal)
+          signal.throwIfAborted()
+          queuedMove.current = null
+          status('Preparing lighting adjustment…')
+          return makeEdit({ doc: next, layer: subject, previous, options, configured: ready, signal, status })
         }, next)
       }
     }
@@ -338,7 +391,6 @@ export default function App() {
   }
   function close() {
     cancel()
-    setAuto(false)
     setMark(undefined)
     setBlank(false)
     setWorkspace((value) => value + 1)
@@ -427,7 +479,11 @@ export default function App() {
       <header>
         <div className="brand">
           <img width="26" height="26" alt="" src={logo} />
-          {sessionDoc ? <span className="file-name">{sessionDoc.name}</span> : <span>Image Canvas</span>}
+          {sessionDoc ? (
+            <span className="file-name">{sessionDoc.name}</span>
+          ) : (
+            <span className="wordmark">Image Canvas <span>by Haelō Labs</span></span>
+          )}
         </div>
         <div className="actions">
           {sessionDoc ? (
@@ -462,7 +518,7 @@ export default function App() {
                 <Scan size={16} />
                 {info?.zoom ?? 100}%
               </button>
-              <Export doc={sessionDoc} original={session?.original} layer={layer} run={save} ready={ready} />
+              <Export doc={sessionDoc} original={session?.original} layer={layer} run={save} ready={ready} busy={running} />
               <Help />
               <button className="icon" title="Close image" aria-label="Close image" onClick={close}>
                 <X size={20} />
@@ -518,12 +574,19 @@ export default function App() {
         {error && (
           <div className="error" role="alert">
             {error}
-            {retry.current && <button onClick={() => retry.current?.()}>Retry</button>}
+            {pendingResult.current && (
+              <>
+                <button onClick={applySaved}>Apply locally</button>
+                <button onClick={() => void saveResult()}>Save ZIP</button>
+              </>
+            )}
+            {retry.current && <button onClick={() => retry.current?.()}>Retry · may cost</button>}
             <button
               className="icon"
               aria-label="Dismiss error"
               onClick={() => {
                 retry.current = null
+                clearResult()
                 setError('')
               }}
             >
@@ -535,7 +598,7 @@ export default function App() {
           <div className="notice working" role="status">
             <Sparkles size={15} />
             {progress}
-            <button onClick={cancel}>Cancel</button>
+            <button onClick={cancel}>{progress === waitingForMove ? 'Skip' : 'Cancel'}</button>
           </div>
         )}
         {done && !progress && !error && (
@@ -567,17 +630,12 @@ export default function App() {
           layer={mark ? undefined : layer}
           ready={ready}
           submit={submit}
-          auto={auto}
-          toggle={(value) => {
-            if (!value) cancel()
-            setAuto(value)
-          }}
           selectScene={() => controller.current?.select(null)}
           mark={mark}
           markArea={markArea}
           brush={brush}
           setBrush={setBrush}
-          pending={!!progress}
+          pending={running}
           cancel={cancel}
           error={(message) => {
             cancel()

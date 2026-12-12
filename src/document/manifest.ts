@@ -26,7 +26,7 @@ export function parseManifest(input: string): ImageDocument<string> {
     throw new Error('Use a version 1 manifest with 1 to 48 layers.')
   }
   checkSize(data.width, data.height)
-  let pixels = 0, placed = 0
+  let pixels = 0
   const ids = new Set<string>()
   const layers: Layer<string>[] = data.layers.map((item: Record<string, unknown>, i: number) => {
     const { id, name, file, x = 0, y = 0, opacity = 1, visible = true, width, height } = item ?? {}
@@ -48,8 +48,6 @@ export function parseManifest(input: string): ImageDocument<string> {
     if (item.sourceWidth == null && item.sourceHeight == null) checkSize(width, height)
     else if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width<1 || height<1 ||
       width>100000 || height>100000) throw new Error('Invalid placed dimensions.')
-    placed += Math.min(width,data.width)*Math.min(height,data.height)
-    if (placed>MAX_TOTAL_PIXELS) throw new Error('The combined placed size exceeds 48 megapixels.')
     pixels += sw * sh
     let shadow
     if (item.shadow !== undefined) {

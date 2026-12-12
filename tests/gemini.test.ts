@@ -4,7 +4,7 @@ import { googleFailure, localOrigin, normalize, payload } from '../server/gemini
 import { imageModel, planner, parsePlan, type Photo, type RequestData } from '../src/ai/protocol.ts'
 import { needsStep } from '../src/ai/client.ts'
 import { binary, maskSize } from '../src/ai/masks.ts'
-import { context, localCommand, meaningful } from '../src/ai/intent.ts'
+import { context, localCommand, meaningful, outputSize, simpleSeparation } from '../src/ai/intent.ts'
 import { discard, makeEdit, spliceLayers } from '../src/ai/edit.ts'
 import { setLayerPosition, type ImageDocument } from '../src/document/model.ts'
 import { dimensions } from '../src/document/raster.ts'
@@ -174,7 +174,7 @@ test('exact local geometry works without credentials and semantic requests fail 
     configured: false,
     signal: new AbortController().signal,
     status: () => {},
-    options: { prompt: 'resize 60x40', mode: 'auto' as const, size: '1K' as const, references: [], strict: false },
+    options: { prompt: 'resize 60x40', references: [] },
   }
   assert.equal((await makeEdit(job)).doc.layers[1].width, 60)
   job.options.prompt = 'make it metal'
@@ -207,7 +207,28 @@ test('superseded assets close without disposing shared images', () => {
   assert.equal(closed, 1)
 })
 
-test('preflight dimensions and archive extensions guard native and placed pixels', () => {
+test('simple separation skips planning, while complex prompts keep semantic planning', () => {
+  assert(simpleSeparation('separate into layers'))
+  assert(simpleSeparation('Split this image into editable layers.'))
+  assert(!simpleSeparation('Separate the figure from the street and keep reflections.'))
+  assert(!simpleSeparation('Do not separate into layers'))
+  assert.equal(parsePlan('{"action":"variation","ratio":"16:9"}').ratio, '16:9')
+  assert.throws(() => parsePlan('{"action":"image","ratio":"4:9"}'))
+  assert.throws(() => parsePlan('{"action":"edit","keepSilhouette":"true"}'))
+})
+
+test('resolution follows target detail, with limits on layer sets and automatic moves', () => {
+  const large = { width: 4284, height: 5712 }
+  assert.equal(outputSize('image', ''), '1K')
+  assert.equal(outputSize('image', '', { width: 1920, height: 1080 }), '2K')
+  assert.equal(outputSize('image', '', large), '4K')
+  assert.equal(outputSize('image', '1K image', large), '1K')
+  assert.equal(outputSize('layers', '', large, 4), '2K')
+  assert.equal(outputSize('layers', '', large, 12), '1K')
+  assert.equal(outputSize('transparent', '', large, 1, true), '2K')
+})
+
+test('archives charge pixel limits to native bitmaps while guarding placements', () => {
   const data = new Uint8Array(24)
   data.set([137, 80, 78, 71, 13, 10, 26, 10])
   data[19] = 10
@@ -219,9 +240,10 @@ test('preflight dimensions and archive extensions guard native and placed pixels
   assert.equal(read([item]).layers[0].width, 800)
   assert.throws(() => read([{ ...item, sourceWidth: 99999 }]))
   assert.throws(() => read([{ ...item, shadow: { strength: 3 } }]))
-  assert.throws(() =>
-    read(Array.from({ length: 4 }, (_, i) => ({ ...item, id: String(i), width: 5000, height: 5000 }))),
-  )
+  const stack = Array.from({ length: 4 }, (_, i) => ({ ...item, id: String(i), width: 5000, height: 5000 }))
+  assert.equal(read(stack).layers.length, 4)
+  assert.throws(() => read(stack.map(l => ({ ...l, sourceWidth: 4000, sourceHeight: 4000 }))), /48 megapixels/)
+  assert.throws(() => read([{ ...item, width: 100001 }]), /placed/)
 })
 
 test('configuration endpoint and missing key never send content to Google', async () => {

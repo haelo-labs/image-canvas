@@ -25,7 +25,10 @@ export function hitsAt(planes: HitPlane[], point: Point, firstOnly = false) {
       const dy = Math.max(0, radius - Math.min(y, texture.height - y))
       if (dx * dx + dy * dy > radius * radius) continue
     }
-    const alpha = texture.alpha[Math.floor(y) * texture.width + Math.floor(x)]
+    const { width, height } = texture.canvas
+    const column = Math.min(width - 1, Math.floor(x * width / texture.width))
+    const row = Math.min(height - 1, Math.floor(y * height / texture.height))
+    const alpha = texture.alpha[row * width + column]
     if (alpha * texture.layer.opacity * opacity <= 4) continue
     hits.push({ id: texture.layer.id, point: p })
     if (firstOnly) break

@@ -148,15 +148,15 @@ async function run() {
   }
   try {
     const job: Job = {
-      options: { prompt: 'Create', mode: 'image', references: [object], strict: false, size: '1K' },
+      options: { prompt: 'Create a square print', references: [object] },
       configured: true,
       status: () => {},
       signal: new AbortController().signal,
     }
-    fixtures.push({ assets: [background], text: '' })
+    fixtures.push({ assets: [], text: '{"action":"image","ratio":"1:1"}' }, { assets: [background], text: '' })
     const initial = (await makeEdit(job)).doc
     check(
-      requests[0].images.length === 1 && initial.layers.length === 1,
+      requests[0].images.length === 1 && requests[1].ratio === '1:1' && initial.layers.length === 1,
       'new document from reference and image response',
     )
     const flat = surface(512, 512)
@@ -170,13 +170,44 @@ async function run() {
     const split = await makeEdit({
       ...job,
       doc: source,
-      options: { ...job.options, mode: 'auto', prompt: 'Separate elements' },
+      options: { ...job.options, prompt: 'Separate elements' },
     })
     check(
       split.doc.layers[1].x === 90 && split.doc.layers[1].y === 120 && split.doc.layers[1].name === 'Tile',
       'decomposition preserves plate offsets and labels',
     )
     check(same(flatten(split.doc), flat.canvas), 'pixel-identical recomposite of aligned model fixtures')
+    const wide = surface(512, 288)
+    wide.drawImage(flat.canvas, 0, 0, 512, 288)
+    fixtures.push(
+      { assets: [], text: '{"action":"variation","target":"scene","ratio":"16:9"}' },
+      { assets: [await photo(wide.canvas)], text: '' },
+    )
+    const variation = await makeEdit({
+      ...job,
+      doc: split.doc,
+      layer: split.doc.layers[1],
+      options: { prompt: 'Make a 16:9 variation of the whole scene', references: [] },
+    })
+    check(
+      requests.at(-1)?.ratio === '16:9' && variation.doc.layers.length === 1 &&
+        variation.doc.height === 288 && split.doc.layers.length === 2,
+      'prompt reframes a scene without changing the prior layered version',
+    )
+    dispose(variation.doc)
+    const beforeMove = requests.length
+    fixtures.push({ assets: [], text: '{"action":"position","x":210}' })
+    const position = await makeEdit({
+      ...job,
+      doc: split.doc,
+      layer: split.doc.layers[1],
+      options: { prompt: 'Move this closer to the center', references: [] },
+    })
+    check(
+      requests.length === beforeMove + 1 && position.moved === split.doc.layers[1].id &&
+        position.doc.layers[1].x === 210,
+      'planned moves return the moved layer for automatic lighting',
+    )
     const moved = setLayerPosition(split.doc, split.doc.layers[1].id, { x: 210 })
     check(
       same(flatten({ ...moved, layers: moved.layers.slice(0, 1) }), bg.canvas),
@@ -191,8 +222,8 @@ async function run() {
         requests.at(-1)?.images.length === 4,
       'refinement uses current, previous, target and reference images without changing unrelated layers',
     )
-    fixtures.push({ assets: [object], text: '' })
-    const inserted = await makeEdit({ ...job, doc: initial, options: { ...job.options, mode: 'insert' } })
+    fixtures.push({ assets: [], text: '{"action":"insert"}' }, { assets: [object], text: '' })
+    const inserted = await makeEdit({ ...job, doc: initial, options: { ...job.options, prompt: 'Add a tile' } })
     check(
       inserted.doc.layers.length === 2 && inserted.doc.layers[0] === initial.layers[0],
       'new object gets its own plate',
@@ -219,11 +250,45 @@ async function run() {
     fixtures.push({ assets: [background, background], text: '' })
     let refused = false
     try {
-      await makeEdit({ ...job, doc: source, options: { ...job.options, mode: 'layers' } })
+      await makeEdit({ ...job, doc: source, options: { ...job.options, prompt: 'separate into layers' } })
     } catch {
       refused = true
     }
     check(refused && same(flatten(source), flat.canvas), 'opaque foreground refused with source untouched')
+    if (new URLSearchParams(location.search).has('large')) {
+      // Three broad outputs on a phone-sized photo used to allocate 73 MP of
+      // planes even though all three returned bitmaps together were under 1 MP.
+      const width = 4284, height = 5712
+      const opaque = surface(384, 512), cutout = surface(384, 512)
+      opaque.fillStyle = '#4060ff'
+      opaque.fillRect(0, 0, 384, 512)
+      cutout.fillRect(0, 0, 384, 512)
+      cutout.clearRect(120, 120, 140, 140)
+      const layer = { ...source.layers[0], image: await createImageBitmap(opaque.canvas), width, height }
+      const plate = await photo(cutout.canvas)
+      const count = requests.length
+      fixtures.push({ assets: [await photo(opaque.canvas), plate, plate], text: '' })
+      const large = await makeEdit({
+        ...job, doc: { ...source, width, height, layers: [layer] },
+        options: { prompt: 'separate into layers', references: [] },
+      })
+      const request = requests.at(-1)
+      check(requests.length === count + 1 && request?.task === 'layers' &&
+        request.size === '2K' && request.ratio === '3:4',
+        'plain separation submits one request with automatic size and framing')
+      const assets = prepare(large.doc)
+      check(assets.flat.width === width && assets.flat.height === height && assets.textures.length === 3 &&
+        assets.textures.every(t => t.width === width && t.height === height && t.alpha.length === 384 * 512),
+        '73 MP of placements render with source-sized textures on the original camera canvas')
+      const reopened = await importFile(new File([await archive(large.doc)], 'layers.zip'))
+      check(reopened.layers.length === 3 && reopened.layers[1].width === width && reopened.layers[1].image.width === 384,
+        'large layered scene reopens without another generation')
+      assets.flat.width = 0
+      assets.textures.forEach(t => { t.canvas.width = 0 })
+      layer.image.close()
+      dispose(large.doc)
+      dispose(reopened)
+    }
     const abort = new AbortController()
     abort.abort()
     const before = requests.length

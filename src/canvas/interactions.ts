@@ -51,6 +51,7 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
   let camera = initialCamera()
   let count = scene.layers.length
   const touches = new Map<number, Point>()
+  const idleListeners = new Set<() => void>()
   let brush: Brush | null = null
   let selected: string | null = null
   let gesture: Gesture | null = null
@@ -115,7 +116,22 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
     gesture = null
     move = null
     preview = null
+    if (!touches.size) idleListeners.forEach(resolve => resolve())
     invalidate()
+  }
+  // A pan, pinch or selection can still be active when a response arrives.
+  // Wait for release, then check the original document again before applying.
+  function whenIdle(signal: AbortSignal) {
+    if ((!gesture && !touches.size) || signal.aborted) return
+    return new Promise<void>(resolve => {
+      function finish() {
+        idleListeners.delete(finish)
+        signal.removeEventListener('abort', finish)
+        resolve()
+      }
+      idleListeners.add(finish)
+      signal.addEventListener('abort', finish, { once: true })
+    })
   }
   function focus() {
     host.focus({ preventScroll: true })
@@ -207,8 +223,8 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
     if (next && apply(next, redo ? past : future)) source.pop()
     focus()
   }
-  function replace(expected: ImageDocument, next: ImageDocument, target?: string, reveal = false) {
-    if (gesture || touches.size || doc !== expected || !edit(next)) return false
+  function replace(expected: ImageDocument, next: ImageDocument, target?: string, reveal = false, moved?: string) {
+    if (gesture || touches.size || doc !== expected || !edit(next, moved)) return false
     if (target && scene.layers.some(l => l.id === target)) selected = target
     if (reveal && count > 1) spreadGoal = 1
     showPicker(null)
@@ -516,8 +532,9 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
   observer.observe(host)
   focus()
   invalidate()
-  return { fit, toggle, select, arrange, position, replace, undo, setBrush, beginSpread: (e: PointerEvent) => down(e, true), destroy() {
+  return { fit, toggle, select, arrange, position, replace, whenIdle, undo, setBrush, beginSpread: (e: PointerEvent) => down(e, true), destroy() {
     controller.abort()
+    idleListeners.forEach(resolve => resolve())
     observer.disconnect()
     cancelAnimationFrame(frame)
     scene.destroy()

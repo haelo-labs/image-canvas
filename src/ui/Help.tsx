@@ -29,8 +29,10 @@ export function Help() {
         </dl>
         <p>Click the layers label above the prompt to expand or collapse. Drag the label for precise spacing.</p>
         <p>Use ← and → for spacing, ↑ and ↓ to select, and Shift + ↑ or ↓ to reorder. Esc cancels a drag or clears selection.</p>
-        <p>Use + to attach references without replacing your work. Click the composer target to mark a region, point to an object or edit selected SVG text.</p>
-        <p>Creation settings include layered output and optional automatic refinement. Paid AI requests send your prompt, relevant images and recent edit context to Google. Cancel stops waiting but a request may still be billed.</p>
+        <p>Use + to attach references, mark a region, point to an object or edit selected SVG text. Clear the selected layer in the prompt to target the entire scene.</p>
+        <p>Describe what you want in the prompt, including any format, aspect ratio or size. You can ask for separate layers, a transparent asset or an editable SVG.</p>
+        <p>With a key configured, moving, resizing or reordering a raster object starts a paid lighting adjustment after two seconds. Choose Skip to keep your placement locally. Cancel stops waiting for a request already sent.</p>
+        <p>AI requests send relevant images, instructions and context to Google. Each generated layer can be billed, even if a request is cancelled.</p>
         <p>Undo to compare the previous version and redo to restore. Export a layered ZIP before closing or replacing the document.</p>
       </div>
     </dialog>

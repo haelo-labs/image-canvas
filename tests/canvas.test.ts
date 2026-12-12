@@ -92,7 +92,7 @@ test('neighbors move only after crossing the half-slot threshold', () => {
 test('transparent pixels and passed planes let clicks through to the next layer', () => {
   const projection = layout(doc, size, initialCamera(), 2).plane(0)
   const plane = (id: string, alpha: number[]) => ({
-    texture: { layer: { id, opacity: 1 }, x: 30, y: 40, width: 2, height: 1, alpha: Uint8Array.from(alpha) },
+    texture: { layer: { id, opacity: 1 }, x: 30, y: 40, width: 2, height: 1, canvas: { width: 2, height: 1 }, alpha: Uint8Array.from(alpha) },
     projection, opacity: 1,
   } as HitPlane)
   const front = plane('front', [0, 255]), back = plane('back', [255, 255])
@@ -101,6 +101,14 @@ test('transparent pixels and passed planes let clicks through to the next layer'
   assert.equal(hit(31.5), 'front')
   assert.equal(hit(32.5), undefined)
   assert.equal(hit(29.5), undefined)
+  front.texture.width = 20
+  front.texture.height = 10
+  assert.equal(hit(36), undefined)
+  assert.equal(hit(41), 'front')
+  assert.equal(hit(49.9), 'front')
+  assert.equal(hit(50.01), undefined)
+  front.texture.width = 2
+  front.texture.height = 1
   front.texture.layer.opacity = .01
   assert.equal(hit(31.5), 'back')
   front.texture.layer.opacity = 1
@@ -111,7 +119,7 @@ test('transparent pixels and passed planes let clicks through to the next layer'
 test('flat overlaps follow paint order after edits and skip holes at any zoom', () => {
   const projection = layout(doc, size, { ...initialCamera(), x: -135, y: 42, zoom: 2.7 }, 3).plane(0)
   const plane = (id: string, value: number) => ({
-    texture: { layer: { id, opacity: 1 }, x: 101, y: 101, width: 8, height: 8, alpha: new Uint8Array(64).fill(value) },
+    texture: { layer: { id, opacity: 1 }, x: 101, y: 101, width: 8, height: 8, canvas: { width: 8, height: 8 }, alpha: new Uint8Array(64).fill(value) },
     projection, opacity: 1,
   } as HitPlane)
   const base = plane('base', 255), layer = plane('layer', 128), hole = plane('hole', 0)

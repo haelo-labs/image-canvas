@@ -11,16 +11,19 @@ export function Export({
   layer,
   run,
   ready,
+  busy,
 }: {
   doc: ImageDocument
   original?: OriginalPhoto
   layer?: Layer
   run: (format: string) => void
   ready: boolean
+  busy: boolean
 }) {
   return (
     <Menu title="Export" icon={<Download size={19} />} side="export">
-      <button onClick={() => run('png')}>
+      {busy && <p>Finish or cancel the current request to export your edits.</p>}
+      <button disabled={busy} onClick={() => run('png')}>
         <FileImage />
         PNG{' '}
         <small>
@@ -36,22 +39,22 @@ export function Export({
           <p>Original saves the untouched file. PNG includes your edits at the canvas size.</p>
         </>
       )}
-      <button disabled={!layer} onClick={() => run('layer')}>
+      <button disabled={busy || !layer} onClick={() => run('layer')}>
         <Layers2 />
         Selected layer <small>PNG</small>
       </button>
-      <button onClick={() => run('zip')}>
+      <button disabled={busy} onClick={() => run('zip')}>
         <FileArchive />
         Layered document <small>ZIP</small>
       </button>
-      <button onClick={() => run('svg')}>
+      <button disabled={busy} onClick={() => run('svg')}>
         <FileCode />
         Editable SVG
       </button>
       <hr />
       <p>{ready ? 'Nano Banana 3 · Paid upscale' : 'AI upscale requires a local API key'}</p>
       {['2K', '4K', '8K'].map((size) => (
-        <button key={size} disabled={!ready} onClick={() => run(size)}>
+        <button key={size} disabled={busy || !ready} onClick={() => run(size)}>
           <Sparkles />
           {size} <small>{size === '8K' && needsStep(doc.width, doc.height) ? '2 calls' : '1 call'}</small>
         </button>
