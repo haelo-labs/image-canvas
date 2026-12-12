@@ -11,6 +11,7 @@ export interface Layer<T = ImageBitmap> extends Rect {
   /** Self-contained, sanitized SVG in local source coordinates. */
   svg?: string
   generated?: boolean
+  light?: import('./lighting.ts').Lighting
   shadow?: import('./shadow.ts').Shadow
 }
 

@@ -10,12 +10,12 @@ import { ratios, type Plan, type Task } from './protocol.ts'
 
 // Keep precision and billing predictable. A new scene starts small, while
 // edits follow the detail of the target. Large stacks share the pixel budget.
-export function outputSize(task: Task, prompt: string, source?: Size, count = 1, refining = false) {
+export function outputSize(task: Task, prompt: string, source?: Size, count = 1) {
   const requested = prompt.match(/\b([124])\s*k\b/i)?.[1]
   const pixels = source ? source.width * source.height : 0
   const tier = requested ? Number(requested) : pixels > 8_000_000 ? 4 : pixels > 1_500_000 ? 2 : 1
   if (task === 'layers' && count > 8) return '1K'
-  if (tier === 4 && !refining && (task === 'image' || task === 'transparent')) return '4K'
+  if (tier === 4 && (task === 'image' || task === 'transparent')) return '4K'
   return tier >= 2 ? '2K' : '1K'
 }
 
@@ -80,17 +80,6 @@ export function remove(doc: ImageDocument, layer: Layer) {
   const layers = doc.layers.filter((l) => l !== layer)
   if (!layers.some(paintable)) throw new Error('Keep at least one visible layer.')
   return { ...doc, layers }
-}
-
-export function meaningful(previous: ImageDocument, current: ImageDocument, id: string) {
-  const a = previous.layers.find((l) => l.id === id),
-    b = current.layers.find((l) => l.id === id)
-  if (!a || !b || b.svg || !paintable(b) || current.layers.length < 2) return false
-  return (
-    previous.layers.indexOf(a) !== current.layers.indexOf(b) ||
-    Math.hypot(a.x - b.x, a.y - b.y) >= Math.max(4, Math.min(current.width, current.height) * 0.006) ||
-    Math.max(Math.abs(a.width - b.width) / a.width, Math.abs(a.height - b.height) / a.height) >= 0.02
-  )
 }
 
 export function describe(doc: ImageDocument) {

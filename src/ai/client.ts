@@ -1,5 +1,5 @@
-import { asURL, dimensions, draw, png } from '../document/raster.ts'
-import type { Photo, RequestData, Result } from './protocol.ts'
+import { asURL, bytes, decode, dimensions, draw, png } from '../document/raster.ts'
+import type { Asset, Photo, RequestData } from './protocol.ts'
 
 const endpoint = '/api/canvas'
 export const missingKey =
@@ -20,11 +20,37 @@ export async function configured() {
   }
 }
 
+// Compact the copies used for separation before the first billable request.
+// Never resize the document, a strict mask or the source used for upscaling.
+async function requestBody(data: RequestData, signal: AbortSignal) {
+  const limit = 19_900_000
+  let images = data.images
+  for (let attempt = 0; attempt <= 3; attempt++) {
+    signal.throwIfAborted()
+    const body = JSON.stringify({ ...data, images })
+    const length = new Blob([body]).size
+    if (length <= limit) return body
+    if ((data.task !== 'layers' && data.task !== 'plan') || attempt === 3) break
+    const scale = 0.85 * Math.sqrt(limit / length)
+    const smaller: Photo[] = []
+    for (const image of images) {
+      signal.throwIfAborted()
+      const bitmap = await decode(new Blob([bytes(image.data)], { type: image.mimeType }))
+      try {
+        const edge = Math.max(bitmap.width, bitmap.height)
+        smaller.push(await photo(bitmap, Math.max(1, Math.floor(edge * scale)), true))
+      } finally {
+        bitmap.close()
+      }
+    }
+    images = smaller
+  }
+  throw new Error('The upload exceeds 20 MB. Remove a reference or use a smaller source.')
+}
+
 async function post(data: RequestData, signal: AbortSignal) {
+  const body = await requestBody(data, signal)
   signal.throwIfAborted()
-  const body = JSON.stringify(data)
-  if (body.length > 19_900_000)
-    throw new Error('Inline requests must fit in 20 MB. Reduce the image size or remove references.')
   const res = await fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -38,8 +64,15 @@ async function post(data: RequestData, signal: AbortSignal) {
   return res
 }
 
-export async function generate(data: RequestData, signal: AbortSignal): Promise<Result> {
+export async function generate(data: RequestData, signal: AbortSignal): Promise<{ text: string; assets: (Asset | Blob)[] }> {
   const response = await post(data, signal)
+  if (data.task === 'layers' && response.headers.get('content-type')?.startsWith('multipart/form-data')) {
+    const parts = await response.formData()
+    const assets = parts.getAll('layer')
+    if (assets.length < 2 || !assets.every(part => part instanceof Blob && part.size > 0))
+      throw new Error('The layer download was incomplete.')
+    return { text: String(parts.get('text') ?? ''), assets: assets as File[] }
+  }
   return response.json()
 }
 

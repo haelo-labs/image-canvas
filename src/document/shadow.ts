@@ -1,3 +1,4 @@
+import { artwork } from './lighting.ts'
 import type { ImageDocument, Layer } from './model.ts'
 
 // A document-space point light chosen by the user. This is a graphic effect,
@@ -26,6 +27,6 @@ export function paint(ctx: CanvasRenderingContext2D, layer: Layer, doc: ImageDoc
     ctx.shadowOffsetX = offset.x + shift
     ctx.shadowOffsetY = offset.y
   }
-  ctx.drawImage(layer.image, layer.x - shift, layer.y, layer.width, layer.height)
+  ctx.drawImage(artwork(layer), layer.x - shift, layer.y, layer.width, layer.height)
   ctx.restore()
 }

@@ -1,6 +1,8 @@
 // Dev-server-only harness. The fixture transport is confined to this test page.
+import { bytes } from '../src/document/raster.ts'
+import { matchLighting, artwork } from '../src/document/lighting.ts'
 import { makeEdit, type Job } from '../src/ai/edit.ts'
-import { photo } from '../src/ai/client.ts'
+import { generate, photo } from '../src/ai/client.ts'
 import { flatten, surface } from '../src/document/composite.ts'
 import { archive, svgExport } from '../src/document/export.ts'
 import { dispose, importFile } from '../src/document/import.ts'
@@ -144,6 +146,13 @@ async function run() {
     requests.push(JSON.parse(String(init?.body)))
     const response = fixtures.shift()
     if (!response) throw new Error('No matching fixture')
+    if (requests.at(-1)?.task === 'layers') {
+      const form = new FormData()
+      form.set('text', response.text)
+      for (const asset of response.assets)
+        form.append('layer', new Blob([bytes(asset.data)], { type: asset.mimeType }), 'layer')
+      return new Response(form)
+    }
     return Response.json(response)
   }
   try {
@@ -213,15 +222,47 @@ async function run() {
       same(flatten({ ...moved, layers: moved.layers.slice(0, 1) }), bg.canvas),
       'reconstructed plate is independent',
     )
-    const moving = moved.layers[1]
-    fixtures.push({ assets: [await photo(moving.image)], text: '' })
-    const adapted = await makeEdit({ ...job, doc: moved, layer: moving, previous: split.doc })
+    const half = surface(256, 256)
+    half.drawImage(fg.canvas, 0, 0, 256, 256)
+    fixtures.push({ assets: [background, await photo(half.canvas)], text: '["Paper","Tile"]' })
+    const mixed = await makeEdit({
+      ...job,
+      doc: source,
+      options: { prompt: 'separate into layers', references: [] },
+    })
+    check(mixed.doc.layers[1].image.width === 35 && mixed.doc.layers[1].x === 90 &&
+      mixed.doc.layers[1].width === 70 && mixed.doc.layers[1].height === 100,
+      'differently sized plates keep their registered positions')
+    dispose(mixed.doc)
+    const beforeLocal = requests.length
+    const lightBox = surface(512, 512)
+    lightBox.fillStyle = '#242434'
+    lightBox.fillRect(0, 0, 512, 512)
+    lightBox.fillStyle = '#ffeecb'
+    lightBox.fillRect(256, 0, 256, 512)
+    const backdrop = { ...moved.layers[0], image: await createImageBitmap(lightBox.canvas) }
+    const originalLayer = split.doc.layers[1]
+    const litScene = { ...split.doc, layers: [backdrop, originalLayer] }
+    const relocated = setLayerPosition(litScene, originalLayer.id, { x: 300, width: 130, height: 190 })
+    const matched = matchLighting(litScene, relocated, originalLayer.id, layer => layer)
+    const updated = matched.layers[1]
+    const originalPixels = pixels(flatten({ ...relocated, layers: [relocated.layers[1]] }))
+    const adjustedPixels = pixels(flatten({ ...matched, layers: [updated] }))
     check(
-      adapted.doc.layers[0] === moved.layers[0] &&
-        adapted.doc.layers[1].x === 210 &&
-        requests.at(-1)?.images.length === 4,
-      'refinement uses current, previous, target and reference images without changing unrelated layers',
+      requests.length === beforeLocal && updated.image === originalLayer.image &&
+        updated.x === 300 && updated.width === 130 && updated.height === 190 &&
+        originalPixels.every((v, i) => i % 4 !== 3 || v === adjustedPixels[i]) &&
+        adjustedPixels.some((v, i) => i % 4 === 0 && v > originalPixels[i] + 8) &&
+        matched.layers[0] === backdrop,
+      'local light matching changes tone while preserving alpha, source, placement and background',
     )
+    const unlit = matchLighting(matched, setLayerPosition(matched, updated.id, originalLayer), updated.id, l => l)
+    check(!unlit.layers[1].light && artwork(unlit.layers[1]) === originalLayer.image,
+      'returning to the original location restores the original colors')
+    const relitZip = await importFile(new File([await archive(matched)], 'matched.zip'))
+    check(same(flatten(matched), flatten(relitZip)), 'ZIP retains local lighting without applying it twice')
+    dispose(relitZip)
+    backdrop.image.close()
     fixtures.push({ assets: [], text: '{"action":"insert"}' }, { assets: [object], text: '' })
     const inserted = await makeEdit({ ...job, doc: initial, options: { ...job.options, prompt: 'Add a tile' } })
     check(
@@ -256,6 +297,40 @@ async function run() {
     }
     check(refused && same(flatten(source), flat.canvas), 'opaque foreground refused with source untouched')
     if (new URLSearchParams(location.search).has('large')) {
+      const noise = surface(1280, 1280)
+      const texels = noise.createImageData(1280, 1280)
+      for (let i = 0; i < texels.data.length; i += 65536)
+        crypto.getRandomValues(texels.data.subarray(i, i + 65536))
+      noise.putImageData(texels, 0, 0)
+      const noisy = await photo(noise.canvas)
+      const images = [noisy, noisy, noisy]
+      const countBefore = requests.length
+      fixtures.push({ assets: [background, object], text: '' })
+      await generate({ task: 'layers', prompt: 'Split', images }, job.signal)
+      check(noisy.data.length * 3 > 20_000_000 &&
+        new Blob([JSON.stringify(requests.at(-1))]).size < 19_900_000 &&
+        requests.length === countBefore + 1 && requests.at(-1)?.images.length === 3,
+        'oversized layer input is compacted before the only request')
+      noise.canvas.width = 0
+      // Fill most of the document budget with hidden layers sharing a single
+      // bitmap, so this test doesn't need to allocate 48 MP of extra pixels.
+      const backing = surface(2400, 1998)
+      const shared = await createImageBitmap(backing.canvas)
+      backing.canvas.width = 0
+      const hidden = Array.from({length: 10}, (_, i) => ({
+        ...source.layers[0], id: 'hidden-' + i, visible: false, image: shared,
+      }))
+      fixtures.push({ assets: [background, object], text: '' })
+      const fitted = await makeEdit({
+        ...job, doc: { ...source, layers: [...hidden, ...source.layers] },
+        options: { prompt: 'separate into layers', references: [] },
+      })
+      const fittedBg = fitted.doc.layers[10]
+      check(fittedBg.image.width < 512 && fittedBg.width === 512 &&
+        fitted.doc.layers[11].x === 90 && fitted.doc.layers.length === 12 &&
+        fitted.doc.layers.reduce((n, l) => n + l.image.width * l.image.height, 0) <= 48_000_000,
+        'large layer replies fit the remaining native pixel budget without changing placement')
+      dispose(fitted.doc)
       // Three broad outputs on a phone-sized photo used to allocate 73 MP of
       // planes even though all three returned bitmaps together were under 1 MP.
       const width = 4284, height = 5712

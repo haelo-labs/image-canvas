@@ -1,3 +1,4 @@
+import { artwork } from './lighting.ts'
 import { paint } from './shadow.ts'
 import { paintable, type ImageDocument, type Layer, type Rect } from './model.ts'
 
@@ -39,7 +40,7 @@ export interface Texture extends Rect {
 export function shiftedTexture(current: Texture, layer: Layer, doc: ImageDocument) {
   const inside = (r: Rect) => r.x >= 0 && r.y >= 0 &&
     r.x + r.width <= doc.width && r.y + r.height <= doc.height
-  if (layer.width !== current.layer.width || layer.height !== current.layer.height ||
+  if (layer.light !== current.layer.light || layer.width !== current.layer.width || layer.height !== current.layer.height ||
       !inside(current.layer) || !inside(layer)) return texture(layer, doc)
   return {
     ...current, layer,
@@ -98,7 +99,7 @@ export function texture(layer: Layer, doc: ImageDocument): Texture | null {
   const ctx = surface(w, h)
   const render = (left: number, top: number) => {
     ctx.setTransform(1 / sx, 0, 0, 1 / sy, -left, -top)
-    ctx.drawImage(layer.image, layer.x - x, layer.y - y, layer.width, layer.height)
+    ctx.drawImage(artwork(layer), layer.x - x, layer.y - y, layer.width, layer.height)
   }
   render(0, 0)
   const pixels = ctx.getImageData(0, 0, w, h).data

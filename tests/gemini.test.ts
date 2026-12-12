@@ -1,10 +1,11 @@
+import { meaningful } from '../src/document/lighting.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { googleFailure, localOrigin, normalize, payload } from '../server/gemini.ts'
+import { googleFailure, layerResponse, localOrigin, normalize, payload, readReply } from '../server/gemini.ts'
 import { imageModel, planner, parsePlan, type Photo, type RequestData } from '../src/ai/protocol.ts'
 import { needsStep } from '../src/ai/client.ts'
 import { binary, maskSize } from '../src/ai/masks.ts'
-import { context, localCommand, meaningful, outputSize, simpleSeparation } from '../src/ai/intent.ts'
+import { context, localCommand, outputSize, simpleSeparation } from '../src/ai/intent.ts'
 import { discard, makeEdit, spliceLayers } from '../src/ai/edit.ts'
 import { setLayerPosition, type ImageDocument } from '../src/document/model.ts'
 import { dimensions } from '../src/document/raster.ts'
@@ -144,6 +145,34 @@ test('thoughts, fallback previews, text-only answers and incomplete sets cannot 
   assert.match(googleFailure(404).message, /unavailable/)
 })
 
+test('layer replies preserve binary files, order and split UTF-8 labels', async () => {
+  const assets = [image, { ...image, data: 'AQID' }]
+  const parts = [{ text: '雲' }, ...assets.map(inlineData => ({ inlineData }))]
+  const json = Buffer.from(JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts } }] }))
+  const split = json.indexOf('雲') + 1
+  async function* reply() {
+    yield json.subarray(0, split)
+    yield json.subarray(split)
+  }
+  const normalized = await readReply(reply(), 'layers')
+  const form = await layerResponse(normalized).formData()
+  assert.equal(form.get('text'), '雲')
+  const files = form.getAll('layer') as File[]
+  assert.deepEqual(files.map(f => f.type), ['image/png', 'image/png'])
+  assert.deepEqual(await Promise.all(files.map(async f => [...new Uint8Array(await f.arrayBuffer())])), [[0], [1, 2, 3]])
+})
+
+test('the ordinary image reply limit does not discard large layer sets', async () => {
+  const padding = Buffer.alloc(1024 * 1024, 32)
+  async function* reply() {
+    for (let i = 0; i < 95; i++) yield padding
+    const parts = [{ inlineData: image }, { inlineData: image }]
+    yield Buffer.from(JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts } }] }))
+  }
+  assert.equal((await readReply(reply(), 'layers')).assets.length, 2)
+  await assert.rejects(readReply(reply(), 'image'), /Gemini returned an image too large/)
+})
+
 test('malformed scene plans cannot inject operations or arbitrary coordinates', () => {
   for (const value of [
     'null',
@@ -217,7 +246,7 @@ test('simple separation skips planning, while complex prompts keep semantic plan
   assert.throws(() => parsePlan('{"action":"edit","keepSilhouette":"true"}'))
 })
 
-test('resolution follows target detail, with limits on layer sets and automatic moves', () => {
+test('resolution follows target detail, with limits on layer sets', () => {
   const large = { width: 4284, height: 5712 }
   assert.equal(outputSize('image', ''), '1K')
   assert.equal(outputSize('image', '', { width: 1920, height: 1080 }), '2K')
@@ -225,7 +254,7 @@ test('resolution follows target detail, with limits on layer sets and automatic 
   assert.equal(outputSize('image', '1K image', large), '1K')
   assert.equal(outputSize('layers', '', large, 4), '2K')
   assert.equal(outputSize('layers', '', large, 12), '1K')
-  assert.equal(outputSize('transparent', '', large, 1, true), '2K')
+  assert.equal(outputSize('transparent', '', large), '4K')
 })
 
 test('archives charge pixel limits to native bitmaps while guarding placements', () => {
@@ -240,6 +269,7 @@ test('archives charge pixel limits to native bitmaps while guarding placements',
   assert.equal(read([item]).layers[0].width, 800)
   assert.throws(() => read([{ ...item, sourceWidth: 99999 }]))
   assert.throws(() => read([{ ...item, shadow: { strength: 3 } }]))
+  assert.throws(() => read([{ ...item, light: { current: [256] } }]), /lighting/)
   const stack = Array.from({ length: 4 }, (_, i) => ({ ...item, id: String(i), width: 5000, height: 5000 }))
   assert.equal(read(stack).layers.length, 4)
   assert.throws(() => read(stack.map(l => ({ ...l, sourceWidth: 4000, sourceHeight: 4000 }))), /48 megapixels/)

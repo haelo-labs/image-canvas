@@ -7,7 +7,7 @@ import { bindCanvas, type Picker, type ViewInfo } from './canvas/interactions.ts
 import { DropSymbol } from './ui/DropSymbol.tsx'
 import { configured, upscale } from './ai/client.ts'
 import { discard, makeEdit, type Change, type Options } from './ai/edit.ts'
-import { meaningful, remove } from './ai/intent.ts'
+import { remove } from './ai/intent.ts'
 import { flatten, surface } from './document/composite.ts'
 import { archive, download, exportFile } from './document/export.ts'
 import { changeText } from './document/svg.ts'
@@ -22,7 +22,6 @@ import thumb from './assets/last-light.webp'
 import sampleZip from './assets/last-light.zip?url'
 
 const accept = 'image/*,.heic,.heif,.avif,.jxl,.tif,.tiff,.svg,.zip'
-const waitingForMove = 'Matching light and shadows soon · Paid AI edit'
 type Session = {
   document: ImageDocument
   original?: ImportedDocument['original']
@@ -114,12 +113,10 @@ export default function App() {
   const [workspace, setWorkspace] = useState(0)
   const [, refresh] = useState(0)
   const active = useRef<AbortController | null>(null)
-  const queuedMove = useRef<{ id: string; previous: ImageDocument } | null>(null)
   const retry = useRef<(() => void) | null>(null)
   const pendingResult = useRef<{ result: Change; base?: ImageDocument } | null>(null)
-  const change = useRef<(d: ImageDocument, old: ImageDocument, id?: string) => void>(() => {})
   const sessionDoc = blank ? undefined : session?.document
-  const running = !!progress && progress !== waitingForMove
+  const running = !!progress
   const layer = sessionDoc?.layers.find((l) => l.id === info?.id)
   const open = () => {
     if (!busy) inputRef.current?.click()
@@ -132,7 +129,6 @@ export default function App() {
   }
   function cancel() {
     clearResult()
-    queuedMove.current = null
     active.current?.abort()
     active.current = null
     retry.current = null
@@ -159,9 +155,11 @@ export default function App() {
       host,
       renderer,
       session.document,
-      (next, old, id) => {
+      (next) => {
         session.document = next
-        change.current(next, old, id)
+        cancel()
+        setMark(undefined)
+        refresh((n) => n + 1)
       },
       setInfo,
       setPicker,
@@ -248,8 +246,7 @@ export default function App() {
     work: (signal: AbortSignal, status: (s: string) => void) => Promise<Change | void>,
     base = sessionDoc,
   ) {
-    // A new explicit action can supersede an unsent lighting adjustment.
-    if (busy || (active.current && !queuedMove.current)) return false
+    if (busy || active.current) return false
     cancel()
     const token = new AbortController()
     active.current = token
@@ -329,45 +326,6 @@ export default function App() {
   function submit(options: Options) {
     return run((signal, status) => makeEdit({ doc: sessionDoc, layer, options, configured: ready, signal, status }))
   }
-  useLayoutEffect(() => {
-    change.current = (next, old, id) => {
-      // Combine consecutive drags of the same layer. Moving back to the
-      // starting point before dispatch should cost nothing.
-      const queued = queuedMove.current
-      const previous = queued && queued.id === id ? queued.previous : old
-      cancel()
-      setMark(undefined)
-      refresh((n) => n + 1)
-      if (id && ready && meaningful(previous, next, id)) {
-        const subject = next.layers.find((l) => l.id === id)
-        const options: Options = {
-          prompt: 'Integrate the moved subject into its new placement.',
-          references: [],
-        }
-        void run(async (signal, status) => {
-          queuedMove.current = { id, previous }
-          status(waitingForMove)
-          await new Promise<void>((resolve, reject) => {
-            const timer = setTimeout(resolve, 2000)
-            signal.addEventListener(
-              'abort',
-              () => {
-                clearTimeout(timer)
-                reject(signal.reason)
-              },
-              { once: true },
-            )
-          })
-          await controller.current?.whenIdle(signal)
-          signal.throwIfAborted()
-          queuedMove.current = null
-          status('Preparing lighting adjustment…')
-          return makeEdit({ doc: next, layer: subject, previous, options, configured: ready, signal, status })
-        }, next)
-      }
-    }
-  })
-
   function compare() {
     // Move the existing history cursor, keeping both original and revised
     // documents fully interactive. A further edit ends the comparison.
@@ -598,7 +556,7 @@ export default function App() {
           <div className="notice working" role="status">
             <Sparkles size={15} />
             {progress}
-            <button onClick={cancel}>{progress === waitingForMove ? 'Skip' : 'Cancel'}</button>
+            <button onClick={cancel}>Cancel</button>
           </div>
         )}
         {done && !progress && !error && (

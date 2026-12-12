@@ -1,3 +1,4 @@
+import { artwork } from './lighting.ts'
 import { strToU8, zipSync } from 'fflate'
 import { paint } from './shadow.ts'
 import { flatten, surface } from './composite.ts'
@@ -15,6 +16,8 @@ export function download(blob: Blob, name: string) {
 }
 
 export async function sourcePNG(layer: Layer) {
+  const rendered = artwork(layer)
+  if (rendered instanceof HTMLCanvasElement) return png(rendered)
   const original = providerPNG(layer.image)
   if (original) return original
   return png(draw(layer.image, layer.image).canvas)
@@ -27,7 +30,7 @@ export async function archive(doc: ImageDocument) {
   for (const [i, layer] of doc.layers.entries()) {
     const { id, name, visible, opacity, width, height, x, y, image, svg, generated } = layer
     const file = 'layers/' + i + '.png'
-    files[file] = new Uint8Array(await (await sourcePNG(layer)).arrayBuffer())
+    files[file] = new Uint8Array(await (await sourcePNG({ ...layer, light: undefined })).arrayBuffer())
     if (svg) files[file + '.svg'] = strToU8(svg)
     total += files[file].length + (files[file + '.svg']?.length ?? 0)
     if (total > 99 * 1024 * 1024) throw new Error('This archive would exceed 100 MB. Export individual layers.')
@@ -43,6 +46,7 @@ export async function archive(doc: ImageDocument) {
       file,
       generated,
       svg: !!svg,
+      light: layer.light,
       shadow: layer.shadow,
       sourceWidth: image.width,
       sourceHeight: image.height,
@@ -113,6 +117,7 @@ export async function exportFile(doc: ImageDocument, format: string, selected?: 
         doc.layers.length === 1 &&
         !l.x &&
         !l.y &&
+        !l.light &&
         !l.shadow &&
         l.opacity === 1 &&
         l.visible &&

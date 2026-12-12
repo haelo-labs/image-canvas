@@ -1,3 +1,4 @@
+import { readLighting } from './lighting.ts'
 import { paintable, type ImageDocument, type Layer } from './model.ts'
 
 // Common 24 MP camera frames (5712 × 4284) slightly exceed 24 million pixels.
@@ -49,6 +50,7 @@ export function parseManifest(input: string): ImageDocument<string> {
     else if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width<1 || height<1 ||
       width>100000 || height>100000) throw new Error('Invalid placed dimensions.')
     pixels += sw * sh
+    const light = readLighting(item.light)
     let shadow
     if (item.shadow !== undefined) {
       const {lightX,lightY,strength} = item.shadow as Record<string,number> ?? {}
@@ -58,7 +60,7 @@ export function parseManifest(input: string): ImageDocument<string> {
     if (pixels > MAX_TOTAL_PIXELS) throw new Error('The combined layer size exceeds 48 megapixels.')
     return { id, name, image: file, x, y, width, height, opacity, visible,
       ...item.sourceWidth != null && {sourceWidth: sw}, ...item.sourceHeight != null && {sourceHeight: sh},
-      ...shadow && {shadow}, ...item.svg === true && {svg: 'embedded'}, ...item.generated === true && {generated:true} }
+      ...light && {light}, ...shadow && {shadow}, ...item.svg === true && {svg: 'embedded'}, ...item.generated === true && {generated:true} }
   })
   if (!layers.some(paintable)) throw new Error('The document has no visible layers.')
   return { name: label(data.name) ? data.name : 'Untitled', width: data.width, height: data.height, layers }

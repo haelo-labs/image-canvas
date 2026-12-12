@@ -1,5 +1,8 @@
 import { request } from 'node:https'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { StringDecoder } from 'node:string_decoder'
+import { Writable } from 'node:stream'
+import { MAX_TOTAL_PIXELS } from '../src/document/manifest.ts'
 import {
   imageModel,
   planner,
@@ -137,19 +140,44 @@ export function googleFailure(status: number) {
   return new Failure(status, messages[status] ?? 'Gemini is unavailable. Try again later.')
 }
 
-async function read(stream: IncomingMessage, limit: number) {
+// A stack of PNGs plus base64 and model metadata can exceed the old
+// single-image ceiling. Preserve the independent 20 MB upstream input limit.
+const layerReplyLimit = Math.ceil(MAX_TOTAL_PIXELS * 4 * 4 / 3) + 48 * MiB
+
+async function read(stream: AsyncIterable<Buffer>, limit: number, tooLarge: string) {
   let total = 0
-  const chunks: Buffer[] = []
+  let text = ''
+  const decoder = new StringDecoder('utf8')
   for await (const chunk of stream) {
     total += chunk.length
-    if (total > limit) throw new Failure(413, 'Image data is too large. Reduce resolution or references.')
-    chunks.push(chunk)
+    if (total > limit) throw new Failure(413, tooLarge)
+    text += decoder.write(chunk)
   }
   try {
-    return JSON.parse(Buffer.concat(chunks).toString())
+    return JSON.parse(text + decoder.end())
   } catch {
     throw new Failure(400, 'Could not read the request or model response.')
   }
+}
+
+export async function readReply(stream: AsyncIterable<Buffer>, task: RequestData['task']) {
+  const layers = task === 'layers'
+  const limit = layers ? layerReplyLimit : (task === 'upscale' ? 230 : 94) * MiB
+  const reason = layers
+    ? 'Gemini returned more layer data than this editor can load. Try isolating one subject.'
+    : 'Gemini returned an image too large for this editor.'
+  return normalize(await read(stream, limit, reason), task)
+}
+
+// Use native binary files on the loopback connection. Avoid stringifying the
+// entire stack again and making the browser parse and decode a huge JSON copy.
+export function layerResponse(result: Result) {
+  const form = new FormData()
+  form.set('text', result.text)
+  for (const { data, mimeType } of result.assets) {
+    form.append('layer', new Blob([Buffer.from(data, 'base64')], { type: mimeType }), 'layer')
+  }
+  return new Response(form)
 }
 
 function generate(input: RequestData, key: string, signal: AbortSignal) {
@@ -175,10 +203,7 @@ function generate(input: RequestData, key: string, signal: AbortSignal) {
           response.destroy()
           return reject(googleFailure(response.statusCode || 502))
         }
-        const limit = input.task === 'upscale' ? 230 : 94
-        read(response, limit * MiB)
-          .then((data) => normalize(data, input.task))
-          .then(resolve, reject)
+        readReply(response, input.task).then(resolve, reject)
       },
     )
     req.on('error', reject)
@@ -213,9 +238,13 @@ export function api(key?: string) {
       if (!key) throw new Failure(503, 'Set GEMINI_API_KEY in .env.local and restart the editor.')
       if (running) throw new Failure(429, 'An image request is already in progress.')
       running = acquired = true
-      const input: RequestData = await read(req, 20_000_000)
+      const input: RequestData = await read(req, 20_000_000, 'The upload exceeds 20 MB. Remove a reference.')
       const result = await generate(input, key, signal)
-      if (input.task === 'upscale') {
+      if (input.task === 'layers') {
+        const reply = layerResponse(result)
+        res.setHeader('Content-Type', reply.headers.get('Content-Type')!)
+        await reply.body!.pipeTo(Writable.toWeb(res), { signal })
+      } else if (input.task === 'upscale') {
         const { mimeType, data } = result.assets[0]
         const file = Buffer.from(data, 'base64')
         if (
@@ -231,7 +260,7 @@ export function api(key?: string) {
         res.end(file)
       } else res.end(JSON.stringify(result))
     } catch (e) {
-      if (abort.signal.aborted) return
+      if (abort.signal.aborted || res.headersSent) return
       res.statusCode = e instanceof Failure ? e.status : 502
       res.end(
         JSON.stringify({

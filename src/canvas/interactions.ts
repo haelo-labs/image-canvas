@@ -1,3 +1,4 @@
+import { matchLighting } from '../document/lighting.ts'
 import type { ImageDocument, Layer, LayerPosition, Point, Rect } from '../document/model.ts'
 import { reorder, setLayerPosition } from '../document/model.ts'
 import { changeOpening, clamp, draggedIndex, initialCamera, unproject, zoomAt } from './camera.ts'
@@ -211,6 +212,7 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
     return true
   }
   function edit(next: ImageDocument, moved?: string) {
+    if (moved && scene.layers.some(l => l.id === moved)) next = matchLighting(doc, next, moved, scene.bounds)
     if (!apply(next, past, moved)) return false
     future.length = 0
     collect()
