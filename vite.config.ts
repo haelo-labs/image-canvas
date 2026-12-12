@@ -34,9 +34,16 @@ function localAI(mode: string): Plugin {
 
 export default defineConfig(({ mode }) => ({
   base: './',
-  // Discover the worker dependency before the first Spatial edit. Late
+  // Discover Three.js dependencies before the first Spatial edit. Late
   // optimization can reload the page while an unsaved photo is open.
-  optimizeDeps: { include: ['three', 'three/addons/controls/OrbitControls.js', 'onnxruntime-web/wasm'] },
+  optimizeDeps: {
+    include: [
+      'three',
+      'three/addons/controls/OrbitControls.js',
+      'three/addons/geometries/RoundedBoxGeometry.js',
+      'three/addons/utils/BufferGeometryUtils.js',
+    ],
+  },
   plugins: [react(), localAI(mode), mode === 'portable' && portable],
   build: mode === 'portable' ? {
     outDir: 'offline',

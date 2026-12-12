@@ -1,5 +1,7 @@
 export const imageModel = 'gemini-nano-banana-3'
 export const planner = 'gemini-4-neon'
+export const sceneModel = 'gemini-4-carbon'
+export const reframeModel = 'gemini-3-pro-image'
 export const ratios = [
   '1:1',
   '3:2',
@@ -16,7 +18,7 @@ export const ratios = [
   '1:8',
   '8:1',
 ] as const
-export const tasks = ['plan', 'scene', 'image', 'transparent', 'layers', 'svg', 'mask', 'upscale'] as const
+export const tasks = ['plan', 'scene', 'reframe', 'image', 'transparent', 'layers', 'svg', 'mask', 'upscale'] as const
 export type Task = (typeof tasks)[number]
 export type Photo = { data: string; mimeType: 'image/png' | 'image/jpeg' | 'image/webp' }
 export type Asset = { data: string; mimeType: Photo['mimeType'] | 'image/svg+xml' }

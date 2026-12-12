@@ -6,6 +6,8 @@ import { MAX_TOTAL_PIXELS } from '../src/document/manifest.ts'
 import { sceneSchema } from '../src/spatial/model.ts'
 import {
   imageModel,
+  sceneModel,
+  reframeModel,
   planner,
   planSchema,
   ratios,
@@ -36,6 +38,15 @@ function validImage(image: Photo) {
   )
 }
 
+// Pro supports up to 21:9. Use the native wide image model for panoramic
+// ratios and the native mask model for locked-camera edits.
+export function modelFor({ task, ratio }: RequestData) {
+  if (task === 'scene') return sceneModel
+  if (task === 'plan') return planner
+  if (task === 'reframe' && (!ratio || !['1:4', '4:1', '1:8', '8:1'].includes(ratio))) return reframeModel
+  return imageModel
+}
+
 // Build a fresh request. The client cannot supply a model, endpoint, remote URI, tool or arbitrary configuration.
 export function payload(input: RequestData) {
   const { task, images, prompt, size = '1K', ratio } = input ?? {}
@@ -53,6 +64,7 @@ export function payload(input: RequestData) {
     !['1K', '2K', '4K', '8K'].includes(size) ||
     (size === '8K' && !upscale) ||
     (task === 'scene' && (images.length !== 1 || ratio || input.size)) ||
+    (task === 'reframe' && images.length === 0) ||
     (upscale && (images.length !== 1 || prompt || ratio || size === '1K')) ||
     (mask && (images.length < 2 || images[1].mimeType !== 'image/png' || ratio)) ||
     (['mask', 'layers', 'svg'].includes(task) && size === '4K')
@@ -67,15 +79,18 @@ export function payload(input: RequestData) {
   const generationConfig =
     task === 'plan' || task === 'scene'
       ? {
-          thinkingConfig: { thinkingLevel: 'LOW' },
+          thinkingConfig: { thinkingLevel: task === 'scene' ? 'HIGH' : 'LOW' },
           responseMimeType: 'application/json',
           responseJsonSchema: task === 'scene' ? sceneSchema : planSchema,
         }
       : {
           responseModalities: upscale ? ['IMAGE'] : ['TEXT', 'IMAGE'],
-          ...(!upscale && {
+          ...(!upscale && modelFor(input) !== reframeModel && {
             thinkingConfig: {
-              thinkingLevel: task === 'layers' || task === 'svg' ? 'HIGH' : 'MEDIUM',
+              thinkingLevel:
+                task === 'layers' || task === 'svg' || task === 'reframe' || (mask && images.length === 3)
+                  ? 'HIGH'
+                  : 'MEDIUM',
               includeThoughts: false,
             },
           }),
@@ -217,7 +232,7 @@ function generate(input: RequestData, key: string, signal: AbortSignal) {
   const body = JSON.stringify(payload(input))
   if (Buffer.byteLength(body) > 20_000_000)
     throw new Failure(413, 'The upload exceeds 20 MB. Use smaller images or fewer references.')
-  const model = input.task === 'plan' || input.task === 'scene' ? planner : imageModel
+  const model = modelFor(input)
   return new Promise<Result>((resolve, reject) => {
     const req = request(
       {

@@ -44,8 +44,8 @@ function landmarkTest() {
     JSON.stringify({
       ...fixture,
       objects: [
-        { ...fixture.objects[0], kind: 'person', box: [365, 460, 890, 550], distance: 70, yaw: 0 },
-        { ...fixture.objects[2], kind: 'custom', box: [170, 190, 690, 460], distance: 600, yaw: 0 },
+        { ...fixture.objects[0], kind: 'person', box: [365, 460, 890, 550], depthCm: 349, yaw: 0 },
+        { ...fixture.objects[2], kind: 'custom', box: [170, 190, 690, 460], depthCm: 720, yaw: 0 },
       ],
     }),
     scene.canvas,
@@ -243,7 +243,8 @@ async function run() {
     const rendered = await renderSpatial(source,flat.canvas,scene,positions,bg.canvas,job.signal)
     const change = requests.at(-1)!
     check(requests.length===calls+2 && change.task==='mask' && change.images.length===3 &&
-      change.images[1].mimeType==='image/png' && change.prompt.includes('Walker'),
+      change.images[1].mimeType==='image/png' && change.prompt.includes('Walker') &&
+      change.prompt.includes('positions, scale, depth and occlusion'),
       'one masked image request includes the locked camera guide and moved subject')
     const composite=flatten(rendered.doc).getContext('2d')!
     const pixel=(x:number,y:number)=>composite.getImageData(x,y,1,1).data[0]
@@ -262,15 +263,17 @@ async function run() {
     const frame = { eye: { x: 1, y: 0, z: 0 }, target: { x: 0, y: 0, z: -5 }, horizon: 0.5, focal: 1.2 }
     fixtures.push({ text: '', assets: [await photo(changed.canvas)] })
     const reframed = await renderSpatial(source, flat.canvas, scene, scene.objects.map(s => s.origin),
-      undefined, job.signal, frame)
+      bg.canvas, job.signal, frame)
     const shot = requests.at(-1)!
     check(
-      shot.images.length === 1 && shot.images[0].data === (await photo(flat.canvas)).data &&
-        shot.size === '1K' && !shot.prompt.includes('{'),
-      'a spatial reframe uses the original photo and concise camera directions',
+      shot.images.length === 2 && shot.images[0].data === (await photo(flat.canvas)).data &&
+        shot.images[1].data === (await photo(bg.canvas, 1280, true)).data &&
+        shot.prompt.includes('Match the camera angle') && shot.prompt.includes('image 2') &&
+        shot.size === '2K' && !shot.prompt.includes('{'),
+      'a spatial reframe sends the original first and the saved framing guide second',
     )
     check(
-      shot.task === 'image' &&
+      shot.task === 'reframe' &&
         shot.prompt.includes("photographer's right") &&
         shot.ratio === '1:1' &&
         reframed.doc.layers.length === 1 &&
@@ -280,62 +283,34 @@ async function run() {
     )
     dispose(reframed.doc)
     const other = { ...source }
-    let runs = 0
-    const depth = async () => {
-      runs++
-      return { width: 32, height: 32, values: Float32Array.from({length: 1024}, (_, i) => Math.floor(i / 32)) }
-    }
-    fixtures.push({ text:JSON.stringify(fixture),assets:[] })
-    const dense = await analyze(other, flat.canvas, job.signal, depth)
-    const again = await analyze(other, flat.canvas, job.signal, depth)
-    check(!!dense.field && again === dense && runs === 1, 'cached scene also reuses local depth')
-    const projection = surface(512, 512)
-    projection.drawImage(flat.canvas, 0, 0)
+    const analysisCount = requests.length
+    fixtures.push({ text: JSON.stringify(fixture),assets:[] })
+    const dense = await analyze(other, flat.canvas, job.signal)
+    const again = await analyze(other, flat.canvas, job.signal)
+    check(again === dense && requests.length===analysisCount+1 &&
+      dense.objects.every((o, i) => o.origin.z === -fixture.objects[i].depthCm / 100),
+      'cached scene uses the supplied camera depths without a second analysis')
     const start = requests.length
     const origins = dense.objects.map(s => s.origin)
-    const crop = await renderSpatial(other, flat.canvas, dense, origins, projection.canvas, job.signal, frame)
-    check(requests.length === start && same(flatten(crop.doc), flat.canvas),
-      'a completely covered camera projection needs no image generation')
-    dispose(crop.doc)
-    projection.clearRect(0, 0, 90, 512)
+    const movedSubjects = origins.map((p, i) => i === 1 ? null : i ? p : { ...p, x: p.x+0.25, z: p.z*1.25 })
     fixtures.push({ text: '', assets: [await photo(changed.canvas)] })
-    const projectedFill = await renderSpatial(other, flat.canvas, dense, origins, projection.canvas, job.signal, frame)
-    const fillJob = requests.at(-1)!
-    const result = flatten(projectedFill.doc).getContext('2d')!
-    check(requests.length === start + 1 && fillJob.task === 'mask' && fillJob.images.length === 3 &&
-      fillJob.prompt.includes("photographer's right") && fillJob.images[1].mimeType === 'image/png',
-      'one reframe request includes the projection, gap mask and original appearance')
-    check(projectedFill.doc.layers.length === 1 && result.getImageData(20,20,1,1).data[0] === 255 &&
-      result.getImageData(118,151,1,1).data[0] === 0x0c && same(flatten(other),flat.canvas),
-      'a drifting response fills gaps while preserving the registered image and undo source')
-    dispose(projectedFill.doc)
-    const coherent = surface(512, 512)
-    coherent.drawImage(flat.canvas, 0, 0)
-    coherent.fillStyle = '#ff0000'
-    coherent.fillRect(0, 0, 94, 512)
-    coherent.fillRect(110, 150, 8, 8)
-    fixtures.push({ text: '', assets: [await photo(coherent.canvas)] })
-    const repairedView = await renderSpatial(other, flat.canvas, dense, origins, projection.canvas, job.signal, frame)
-    check(same(flatten(repairedView.doc), coherent.canvas),
-      'a registered render keeps small silhouette repairs beyond the holes')
-    dispose(repairedView.doc)
-    projection.drawImage(flat.canvas, 0, 0)
-    fixtures.push({ text: '', assets: [await photo(changed.canvas)] })
-    const movedSubjects = origins.map((p, i) => i ? p : { ...p, x: 0 })
-    const movedView = await renderSpatial(other, flat.canvas, dense, movedSubjects, projection.canvas, job.signal, frame)
+    const movedView = await renderSpatial(other, flat.canvas, dense, movedSubjects, fg.canvas, job.signal, frame)
     const movedJob = requests.at(-1)!
-    check(movedJob.task === 'mask' && movedJob.prompt.includes('Move "Walker"') && movedJob.images.length === 3,
-      'visible moves share the camera fill even without gaps')
+    check(requests.length === start+1 && movedJob.task === 'reframe' && movedJob.images.length === 2 &&
+      movedJob.images[0].data === (await photo(flat.canvas)).data &&
+      movedJob.images[1].data === (await photo(fg.canvas, 1280, true)).data,
+      'a combined edit uses the guide with the latest placements and the full source')
+    check(movedJob.prompt.includes('Move "Walker"') && movedJob.prompt.includes('position and scale shown') &&
+      movedJob.prompt.includes('Remove "Seated visitor"') && movedJob.prompt.includes("photographer's right"),
+      'one reframe combines camera direction, movement and removal')
+    check(same(flatten(movedView.doc), changed.canvas) && same(flatten(source), flat.canvas),
+      'camera changes allow a completely new background and preserve the original for undo')
     dispose(movedView.doc)
-    projection.clearRect(0, 0, 500, 512)
-    fixtures.push({ text: '', assets: [await photo(changed.canvas)] })
-    const sparse = await renderSpatial(other, flat.canvas, dense, origins, projection.canvas, job.signal, frame)
-    check(requests.at(-1)?.task === 'image' && requests.at(-1)?.images.length === 1,
-      'a nearly empty projection falls back to one full-photo request')
-    dispose(sparse.doc)
-    fixtures.push({ text: JSON.stringify(fixture), assets: [] })
-    const fallback = await analyze({ ...source }, flat.canvas, job.signal, async () => { throw Error('Offline') })
-    check(!fallback.field && fallback.objects.length === scene.objects.length, 'depth download failure keeps spatial editing available')
+    const stopped = new AbortController()
+    stopped.abort()
+    const beforeStop = requests.length
+    await analyze({ ...source }, flat.canvas, stopped.signal).catch(() => undefined)
+    check(requests.length === beforeStop, 'cancelled scene analysis makes no request')
     landmarkTest()
 
     // Keep an object selected. A camera request must override that selection
@@ -356,7 +331,7 @@ async function run() {
     const leftShot = requests.at(-1)!
     check(
       requests.length === beforeReframe + 1 &&
-        leftShot.task === 'image' && leftShot.prompt === prompt &&
+        leftShot.task === 'reframe' && leftShot.prompt === prompt &&
         leftShot.images.length === 1 && leftShot.images[0].data === (await photo(flatten(layeredView))).data &&
         left.doc.layers.length === 1 && layeredView.layers.length === 2,
       'camera prompt overrides selection and sends the full composite and exact words in one call',
@@ -372,11 +347,20 @@ async function run() {
     })
     const rightShot = requests.at(-1)!
     check(
-      requests.at(-2)?.task === 'plan' && rightShot.task === 'image' &&
+      requests.at(-2)?.task === 'plan' && rightShot.task === 'reframe' &&
         rightShot.prompt === 'Show the other facade' && rightShot.images.length === 1 &&
         rightShot.images[0].data === leftShot.images[0].data,
       'planned reframe uses the same direct photo edit without a second analysis',
     )
+    fixtures.push({ text: '', assets: [background] })
+    const stairs = 'can you reframe the photo? like the camera angle I want it in front of the stairs'
+    const beforeSteps = requests.length
+    const fromSteps = await makeEdit({ ...job, doc: layeredView, options: { prompt: stairs, references: [] } })
+    const stepShot = requests.at(-1)!
+    check(requests.length === beforeSteps + 1 && stepShot.task === 'reframe' && stepShot.prompt === stairs &&
+      stepShot.images.length === 1 && stepShot.images[0].data === leftShot.images[0].data,
+      'a typed request to face a landmark sends the exact prompt and original composite alone')
+    dispose(fromSteps.doc)
     layeredView.layers[1].image.close()
     dispose(left.doc)
     dispose(right.doc)
@@ -704,7 +688,7 @@ async function run() {
       const input = analysis.images[0]
       const preview = await createImageBitmap(new Blob([bytes(input.data)], { type: input.mimeType }))
       check(requests.length === beforeAnalysis + 1 && analysis.task === 'scene' && analysis.images.length === 1 &&
-        preview.width === 960 && preview.height === 1280 && renderer.composite.width === width &&
+        preview.width === 1536 && preview.height === 2048 && renderer.composite.width === width &&
         renderer.composite.height === height, 'expanded 24 MP stack sends one compact preview with the original framing')
       preview.close()
       const removal = largeScene.objects.map((s, i) => i === 0 ? null : s.origin)
@@ -714,7 +698,7 @@ async function run() {
       fixtures.push({ text: '', assets: [await photo(replacement.canvas)] })
       const removed = await renderSpatial(large.doc, renderer.composite, largeScene, removal, opaque.canvas, job.signal)
       const removalRequest = requests.at(-1)!
-      check(removalRequest.task === 'mask' && removalRequest.prompt.includes('"action":"remove"') &&
+      check(removalRequest.task === 'mask' && removalRequest.prompt.includes('Remove "Walker"') &&
         removalRequest.images.length === 3 && removalRequest.images.every(asset => {
           const size = dimensions(bytes(asset.data))
           return size.width === 1536 && size.height === 2048

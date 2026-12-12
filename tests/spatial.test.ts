@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Box3, Vector3 } from 'three'
-import { payload, normalize } from '../server/gemini.ts'
+import { payload, normalize, modelFor } from '../server/gemini.ts'
 import {
   changes,
   constrain,
@@ -55,6 +55,8 @@ test('scene analysis uses exactly one picture, a fixed schema and a text respons
     images: [{ mimeType: 'image/jpeg' as const, data: 'AAAA' }],
   }
   const config = payload(input).generationConfig
+  assert.equal(modelFor(input), 'gemini-4-carbon')
+  assert.equal(config.thinkingConfig?.thinkingLevel, 'HIGH')
   assert.equal(config.responseJsonSchema, sceneSchema)
   assert.doesNotMatch(JSON.stringify(config.responseJsonSchema), /"minItems"|"maxItems"|"enum"/)
   assert.equal(config.responseMimeType, 'application/json')
@@ -64,6 +66,26 @@ test('scene analysis uses exactly one picture, a fixed schema and a text respons
   const reply = { candidates: [{ finishReason: 'STOP', content: { parts: [{ text }] } }] }
   assert.equal(normalize(reply, 'scene').text, text)
   assert.throws(() => normalize(reply, 'image'))
+})
+
+test('reframes use the premium model and preserve input order, with native support for wide shots and masks', () => {
+  const image = { mimeType: 'image/png' as const, data: 'AAAA' }
+  const guide = { mimeType: 'image/webp' as const, data: 'BBBB' }
+  const job = {
+    task: 'reframe' as const,
+    size: '2K' as const,
+    ratio: '3:4' as const,
+    prompt: 'Reframe',
+    images: [image, guide],
+  }
+  assert.equal(modelFor(job), 'gemini-3-pro-image')
+  assert.equal(modelFor({ ...job, ratio: '8:1' }), 'gemini-nano-banana-3')
+  assert.equal(modelFor({ ...job, task: 'mask' }), 'gemini-nano-banana-3')
+  const result = payload(job)
+  assert.deepEqual(result.contents[0].parts, [{ inlineData: image }, { inlineData: guide }, { text: 'Reframe' }])
+  assert('imageConfig' in result.generationConfig)
+  assert.deepEqual(result.generationConfig.imageConfig, { imageSize: '2K', aspectRatio: '3:4' })
+  assert.throws(() => payload({ ...job, images: [] }))
 })
 
 test('scene output limits and tuple lengths are enforced locally', () => {
@@ -110,7 +132,7 @@ test('dragging changes perspective and location, constrains the shot and describ
   near(moves[0].target.height, s.box.height / 2)
   near(moves[0].target.width, s.box.width / 2)
   const prompt = spatialPrompt(scene, moves)
-  assert.match(prompt, /"distanceRatio":2/)
+  assert.match(prompt, /to the position and scale shown/)
   assert.match(prompt, /Walker/)
   assert.doesNotMatch(prompt, /Seated visitor/)
   for (const x of [-500, 500])
@@ -185,28 +207,27 @@ test('removed objects use only their original footprint alongside moved subjects
     ['remove', 'move'],
   )
   const prompt = spatialPrompt(scene, edits)
-  const { subjects: actions } = JSON.parse(prompt.split('\n').at(-1)!)
-  assert.equal(actions[0].action, 'remove')
-  assert.equal(actions[0].subject, scene.objects[0].name)
-  assert.deepEqual(actions[0].from, fixture.objects[0].box)
-  assert.equal(actions[0].finalAnchor, undefined)
-  assert.equal(actions[0].to, undefined)
-  assert.ok(actions[1].to)
+  assert.match(prompt, /Remove "Walker"/)
+  assert.match(prompt, /Move "Seated visitor"/)
+  assert.doesNotMatch(prompt, /Move "Walker"/)
+  assert.equal('target' in edits[0], false)
+  assert.equal('target' in edits[1], true)
 })
 
-test('locked and reframed shots use the same moves and deletions', () => {
+test('locked and reframed shots use the same named moves and deletions', () => {
   const positions = [null, { ...origins[1], x: 0.1, z: -6 }, ...origins.slice(2)]
   const padded = renderFrame({ width: 720, height: 540 })
   const frame = { ...scene.original, eye: { x: -1, y: 0, z: 0 } }
-  const locked = JSON.parse(spatialPrompt(scene, changes(scene, positions), padded.box).split('\n').at(-1)!)
+  const locked = spatialPrompt(scene, changes(scene, positions), padded.box)
   const moved = reframePrompt(scene, positions, frame)
-  assert.deepEqual(locked.photoArea, [4, 11, 996, 989])
-  assert.deepEqual(locked.original.eye, { x: 0, y: 0, z: 0 })
-  assert.equal(locked.subjects[1].finalAnchor.x, 0.1)
-  assert.equal(locked.subjects[1].finalAnchor.z, -6)
-  assert.ok(moved.includes('Remove "' + locked.subjects[0].subject + '"'))
-  assert.ok(moved.includes('Move "' + locked.subjects[1].subject + '"'))
-  assert.doesNotMatch(moved, /originalAnchor|[{}]|Image 2|same framing/)
+  assert.match(locked, /mask in image 2/)
+  assert.match(locked, /image 3 only for final positions/)
+  assert.match(moved, /Match the camera angle and crop in image 2, including the background/)
+  for (const prompt of [locked, moved]) {
+    assert.match(prompt, /Remove "Walker"/)
+    assert.match(prompt, /Move "Seated visitor"/)
+    assert.doesNotMatch(prompt, /originalAnchor|[{}]|finalAnchor/)
+  }
 })
 
 test('camera requests share an aligned frame and translate coordinates into padding', () => {
@@ -253,11 +274,86 @@ test('reframed coordinates match the live camera on both sides, with pan and an 
     const positions = [null, { ...origins[1], x: -0.2 }, ...origins.slice(2)]
     const prompt = reframePrompt(scene, positions, frame)
     assert.match(prompt, x < 0 ? /photographer's left/ : /photographer's right/)
-    assert.match(prompt, /Look down at a [0-9]+ degree angle/)
-    assert.match(prompt, /ground and background/)
-    const base = projection.project(positions[1]!)!
-    assert.ok(prompt.includes(Math.round(base.x * 100) + '% across and ' + Math.round(base.y * 100) + '% down'))
+    assert.match(prompt, /including the background/)
     assert.ok(prompt.includes('Remove "' + scene.objects[0].name + '"'))
-    assert.ok(prompt.includes('In this view "'))
+    assert.ok(prompt.includes('Move "' + scene.objects[1].name + '"'))
   }
+})
+
+test('panning to face the stairs names the correct landmark and omits unrelated objects', () => {
+  const subject = scene.objects[3]
+  const x = subject.origin.x
+  const shot = { ...scene.original, eye: { x, y: 0, z: 0 }, target: { ...scene.original.target, x } }
+  const prompt = reframePrompt(scene, origins, shot)
+  assert.match(prompt, /^Reframe the photo in image 1 with the camera directly in front of "Stone steps"\./)
+  assert.match(prompt, /crop in image 2/)
+  assert.doesNotMatch(prompt, /Walker|Tower|degrees|magnification/)
+  const removed = origins.map((p, i) => (i === 3 ? null : p))
+  const withoutSteps = reframePrompt(scene, removed, shot)
+  assert.doesNotMatch(withoutSteps, /in front of "Stone steps"/)
+  assert.match(withoutSteps, /Remove "Stone steps"/)
+  const facingAway = { ...scene, objects: scene.objects.map((s, i) => (i === 3 ? { ...s, yaw: Math.PI } : s)) }
+  assert.doesNotMatch(reframePrompt(facingAway, origins, shot), /in front of "Stone steps"/)
+})
+
+test('front-facing landmarks work across scenes and skip occluded, ambiguous or unknown fronts', () => {
+  const cabinet = {
+    name: 'Blue cabinet',
+    kind: 'custom',
+    box: [250, 350, 770, 650],
+    depthCm: 500,
+    thickness: 50,
+    yaw: 0,
+  }
+  function prompt(...objects: object[]) {
+    const data = reconstruct(JSON.stringify({ objects }), photo)
+    const frame = { ...data.original, eye: { x: 0.03, y: 0, z: 0 }, target: { ...data.original.target, x: 0.03 } }
+    return reframePrompt(
+      data,
+      data.objects.map((s) => s.origin),
+      frame,
+    )
+  }
+  assert.match(prompt(cabinet), /directly in front of "Blue cabinet"/)
+  assert.doesNotMatch(prompt({ ...cabinet, yaw: 999 }), /directly in front/)
+  assert.doesNotMatch(prompt({ ...cabinet, yaw: 90 }), /directly in front/)
+  assert.doesNotMatch(
+    prompt(cabinet, { ...cabinet, name: 'Ball', kind: 'sphere', depthCm: 120 }),
+    /directly in front/,
+  )
+  assert.doesNotMatch(prompt(cabinet, { ...cabinet, name: 'Cabinet door' }), /directly in front/)
+})
+
+test('camera-only instructions use one short viewpoint description and no object placements', () => {
+  const theta = (35 * Math.PI) / 180
+  const radius = -scene.original.target.z
+  const shot = { ...scene.original, eye: { x: radius * Math.sin(theta), y: 0, z: radius * (Math.cos(theta) - 1) } }
+  const prompt = reframePrompt(scene, origins, shot)
+  assert.match(prompt, /35 degrees to the photographer's right/)
+  assert.doesNotMatch(prompt, /Shift|Move "|Remove|magnification|% across/)
+  assert.ok(prompt.length < 280)
+})
+
+test('two similar subjects are identified at their original and projected locations', () => {
+  const pair = reconstruct(
+    JSON.stringify({ objects: [fixture.objects[0], { ...fixture.objects[0], box: [493, 220, 956, 322] }] }),
+    photo,
+  )
+  const positions = pair.objects.map((s, i) => ({ ...s.origin, x: i ? 0.25 : -0.25 }))
+  const prompt = reframePrompt(pair, positions, pair.original)
+  assert.match(prompt, /Move "Walker" .originally 67% across/)
+  assert.match(prompt, /Move "Walker" .originally 27% across/)
+  assert.equal(prompt.match(/shown near/g)?.length, 2)
+  const single = reframePrompt(scene, [{ ...origins[2], x: 0 }, ...origins.slice(1)], scene.original)
+  assert.match(single, /Move "Walker"/)
+  assert.doesNotMatch(single, /original camera|XYZ/)
+})
+
+test('a building extends behind its measured facade in both the preview and camera bounds', () => {
+  const data = reconstruct(JSON.stringify({ objects: [{ ...fixture.objects[2], kind: 'building', yaw: 0 }] }), photo)
+  const s = data.objects[0]
+  const box = new Box3().setFromObject(sculpt(s).group, true)
+  near(box.max.z, s.origin.z)
+  near(box.min.z, s.origin.z - s.depth)
+  assert.deepEqual(shotProjection(data.original, data.aspect).bounds(s, s.origin), frameBox(s.box))
 })

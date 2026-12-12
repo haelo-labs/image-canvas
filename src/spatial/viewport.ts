@@ -23,10 +23,8 @@ import {
 export { loadingScene } from './loading.ts'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { surface } from '../document/composite.ts'
-import { photoSurface } from './surface.ts'
-import { sculpt } from './geometry.ts'
+import { sculptScene } from './geometry.ts'
 import {
-  changes,
   constrain,
   sameFraming,
   type Framing,
@@ -58,7 +56,6 @@ export function mountScene(
   preview: HTMLCanvasElement,
   select: (index: number) => void,
   commit: (index: number, position: Position) => void,
-  source: HTMLCanvasElement,
   reportAngle: (angle: string) => void,
 ) {
   const canvas = renderer.domElement
@@ -66,11 +63,10 @@ export function mountScene(
   scene.background = new Color(0xe4e4e9)
   const camera = new PerspectiveCamera(38, 1, 0.02, 500)
   const locked = photoCamera(data)
-  const photo = photoSurface(renderer, data, source)
   const controls = new OrbitControls(camera, canvas)
   const finder = new OrbitControls(locked, preview)
   finder.enabled = false
-  finder.minDistance = 0.45
+  finder.minDistance = 0.3
   finder.maxDistance = 250
   finder.minPolarAngle = 0.05
   finder.maxPolarAngle = Math.PI * 0.5
@@ -79,7 +75,7 @@ export function mountScene(
   controls.minDistance = 0.45
   controls.maxDistance = 250
   controls.zoomToCursor = true
-  const models = data.objects.map(sculpt)
+  const models = sculptScene(data.objects)
   const groups = models.map((m) => m.group)
   scene.add(...groups)
   const bounds = new Box3().setFromObject(scene)
@@ -87,7 +83,6 @@ export function mountScene(
   const original = data.original
   let horizon = original.horizon
   let composing = false
-  let edited = false
   const span = Math.max(2, bounds.getSize(new Vector3()).length())
   const floor = Math.min(-0.4, bounds.min.y)
   const ground = new Mesh(
@@ -164,40 +159,32 @@ export function mountScene(
   }
   setFraming(null)
 
-  // The mesh only represents surfaces facing the original camera.
-  // Keep the editable solids visible when looking at their unseen backs.
-  function frontView() {
-    return Math.abs(finder.getAzimuthalAngle()) < Math.PI / 2
-  }
-
-  function previewDrag() {
-    if (photo && framing()) photo.place(groups.map((group) => (group.visible ? group.position : null)))
-  }
-
-  function capture(target: HTMLCanvasElement, edge: number, clay = false) {
+  function capture(target: HTMLCanvasElement, edge: number) {
     const w = Math.max(1, Math.round(edge * Math.min(1, data.aspect)))
     const h = Math.max(1, Math.round(edge * Math.min(1, 1 / data.aspect)))
     target.width = w
     target.height = h
     const ctx = target.getContext('2d')!
-    const shot = framing()
-    if (composing && photo && !shot && !edited) {
-      ctx.drawImage(source, 0, 0, w, h)
-      return
-    }
     if (canvas.width < w || canvas.height < h)
       renderer.setSize(Math.max(canvas.width, w), Math.max(canvas.height, h), false)
-    grid.visible = false
-    renderer.setViewport(0, 0, w, h)
-    renderer.render(!clay && photo && frontView() && (composing || shot) ? photo.scene : scene, locked)
-    ctx.drawImage(canvas, 0, canvas.height - h, w, h, 0, 0, w, h)
-    grid.visible = true
+    // Keep selection colors, handles and the floor grid out of both the
+    // photo preview and the reference, even if a moved subject is selected.
+    const tint = models[selected]?.materials
+    tint?.forEach((m) => m.emissive.setHex(0))
+    marker.visible = grid.visible = false
+    try {
+      renderer.setViewport(0, 0, w, h)
+      renderer.render(scene, locked)
+      ctx.drawImage(canvas, 0, canvas.height - h, w, h, 0, 0, w, h)
+    } finally {
+      grid.visible = true
+      tint?.forEach((m) => m.emissive.setHex(0x48328b))
+    }
   }
   function draw() {
     frame = 0
     marker.visible = false
     if (dirty) {
-      if (drag) previewDrag()
       capture(preview, composing ? 1280 : Math.min(480, canvas.width, canvas.height))
       if (composing) {
         const degrees = (radians: number) => Math.round((radians * 1800) / Math.PI) / 10
@@ -225,6 +212,24 @@ export function mountScene(
   function update() {
     renderer.shadowMap.needsUpdate = true
     dirty = true
+    invalidate()
+  }
+  let moving = false
+  let settle: ReturnType<typeof setTimeout> | undefined
+  function detail(inMotion: boolean) {
+    if (moving === inMotion) return
+    moving = inMotion
+    for (const { proxy, full } of models) {
+      if (!full) continue
+      proxy.visible = inMotion
+      full.visible = !inMotion
+    }
+    update()
+  }
+  function interact() {
+    detail(true)
+    clearTimeout(settle)
+    settle = setTimeout(() => detail(false), 150)
     invalidate()
   }
   function reset() {
@@ -265,7 +270,7 @@ export function mountScene(
   function hit(e: PointerEvent) {
     aim(e)
     const result = ray.intersectObjects(
-      groups.filter((g) => g.visible),
+      models.filter(({ group }) => group.visible).map(({ proxy }) => proxy),
       true,
     )[0]
     if (!result) return
@@ -307,6 +312,7 @@ export function mountScene(
     p.add(drag.offset)
     p.y = drag.original.y
     groups[drag.index].position.copy(constrain(data, data.objects[drag.index], p))
+    interact()
     update()
   }
   function release(e?: PointerEvent) {
@@ -316,10 +322,7 @@ export function mountScene(
     controls.enabled = !frozen
     const p = groups[index].position
     if (e?.type === 'pointerup' && p.distanceTo(original) > 0.001) commit(index, { x: p.x, y: p.y, z: p.z })
-    else {
-      p.copy(original)
-      previewDrag()
-    }
+    else p.copy(original)
     if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id)
     canvas.style.cursor = 'grab'
     update()
@@ -332,13 +335,10 @@ export function mountScene(
   function guide() {
     if (renderer.getContext().isContextLost()) throw new Error('Reopen Spatial edit to restore the 3D view.')
     const output = surface(1, 1).canvas
-    const current = selected
-    highlight(-1)
-    marker.visible = false
+    detail(false)
     try {
-      capture(output, 1280, true)
+      capture(output, 1280)
     } finally {
-      highlight(current)
       resize()
     }
     return output
@@ -351,10 +351,10 @@ export function mountScene(
     if (Math.abs(camera.aspect / aspect - 1) > 0.05) reset()
   })
   observer.observe(canvas)
-  controls.addEventListener('change', invalidate)
+  controls.addEventListener('change', interact)
   finder.addEventListener('change', () => {
     dirty = true
-    invalidate()
+    interact()
   })
   canvas.addEventListener('pointerdown', down, options)
   canvas.addEventListener('pointermove', motion, options)
@@ -364,10 +364,6 @@ export function mountScene(
   return {
     reset,
     guide,
-    projection({ width, height }: { width: number; height: number }) {
-      if (renderer.getContext().isContextLost()) throw new Error('Reopen Spatial edit to restore the 3D view.')
-      return frontView() ? photo?.project(locked, width, height) : undefined
-    },
     highlight,
     framing,
     setFraming,
@@ -388,6 +384,7 @@ export function mountScene(
       resize()
     },
     enlarge() {
+      detail(false)
       marker.visible = false
       capture(preview, 1280)
       resize()
@@ -395,8 +392,6 @@ export function mountScene(
     },
     setPositions(positions: Placements) {
       release()
-      edited = changes(data, positions).length > 0
-      photo?.place(positions)
       positions.forEach((p, i) => {
         groups[i].visible = p !== null
         if (p) groups[i].position.copy(p)
@@ -417,11 +412,11 @@ export function mountScene(
     },
     destroy() {
       controller.abort()
+      clearTimeout(settle)
       observer.disconnect()
       cancelAnimationFrame(frame)
       controls.dispose()
       finder.dispose()
-      photo?.dispose()
       sun.shadow.dispose()
       const seen = new Set()
       scene.traverse((node) => {

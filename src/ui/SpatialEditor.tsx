@@ -28,8 +28,7 @@ import {
   type Position,
   type Reconstruction,
 } from '../spatial/model.ts'
-import { estimateDepth } from '../spatial/depth.ts'
-import { analyze, analyzed, renderFrame, renderSpatial } from '../spatial/render.ts'
+import { analyze, analyzed, renderSpatial } from '../spatial/render.ts'
 import type { mountScene, createStudio } from '../spatial/viewport.ts'
 import './spatial.css'
 
@@ -129,12 +128,12 @@ export function SpatialEditor({ doc, source, close, apply }: Props) {
       // Verify a usable 3D context before paying for scene analysis.
       renderer = createStudio(canvas.current!)
       if (!analyzed(doc)) finishLoading = loadingScene(renderer)
-      const data = await analyze(doc, source, job.signal, estimateDepth).finally(() => {
+      const data = await analyze(doc, source, job.signal).finally(() => {
         finishLoading?.()
         finishLoading = undefined
       })
       job.signal.throwIfAborted()
-      view.current = mountScene(renderer, data, preview.current!, select, place, source, setAngle)
+      view.current = mountScene(renderer, data, preview.current!, select, place, setAngle)
       setHistory({ past: [], present: { positions: data.objects.map((s) => s.origin), framing: null }, future: [] })
       setModel(data)
       canvas.current?.focus({ preventScroll: true })
@@ -214,7 +213,8 @@ export function SpatialEditor({ doc, source, close, apply }: Props) {
       ...edits.map((e) => (e.action === 'move' ? 'Move ' : 'Remove ') + e.object.name),
     ].join(' · ')
     try {
-      const guide = framing ? view.current.projection(renderFrame(doc).size) : view.current.guide()
+      // Capture the saved photo camera with the final placements, before closing WebGL.
+      const guide = view.current.guide()
       setRendering(true)
       dialog.current?.close()
       const applied = await apply((signal, status) => {

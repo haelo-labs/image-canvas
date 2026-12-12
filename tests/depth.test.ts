@@ -1,76 +1,75 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { refineScene } from '../src/spatial/depth.ts'
-import { frameBox, projectBox, reconstruct, shotProjection } from '../src/spatial/model.ts'
-import { surfaceGeometry } from '../src/spatial/surface.ts'
+import { Mesh, Vector3 } from 'three'
+import { constrain, frameBox, projectBox, reconstruct } from '../src/spatial/model.ts'
+import { sculptScene } from '../src/spatial/geometry.ts'
+import { fixture } from './fixtures/spatial.ts'
 
-const width = 80,
-  height = 60
-const objects = [
-  { name: 'building', kind: 'building', distance: 630, thickness: 70, box: [150, 50, 850, 950] },
-  { name: 'post', kind: 'custom', distance: 60, thickness: 60, box: [300, 450, 900, 550] },
-]
-const scene = reconstruct(JSON.stringify({ horizon: 425, focal: 1200, objects }), { width, height })
-const values = Float32Array.from({ length: width * height }, (_, i) => {
-  const x = i % width,
-    y = Math.floor(i / width)
-  if (y >= 18 && y < 54 && x >= 36 && x < 44) return 7
-  if (y < 9 || y >= 51) return 0
-  return 3 + Math.sin(x * 0.5 + y * 0.3) * 0.06
-})
-const refined = refineScene(scene, { width, height, values })
-const field = refined.field!
-const origins = refined.objects.map((s) => s.origin)
-
-test('dense depth keeps source registration while separating occluded objects', () => {
-  assert.equal(scene.field, undefined)
-  assert.ok(origins[1].z > origins[0].z)
-  for (const [i, s] of refined.objects.entries())
-    assert.deepEqual(frameBox(projectBox(refined, s, s.origin)), objects[i].box)
-  assert.equal(field.owners[30 * width + 40], 2)
-  assert.equal(field.owners[30 * width + 20], 1)
-  assert.equal(field.owners[5 * width + 20], 0)
-  assert.ok(Math.abs(field.values[30 * width + 13] - field.values[30 * width + 17]) < 0.01)
-})
-
-test('the textured mesh and camera agree pixel for pixel on an off-center shot', () => {
-  const { geometry } = surfaceGeometry(refined, field)
-  const p = geometry.getAttribute('position'),
-    uv = geometry.getAttribute('uv')
-  const shot = shotProjection(refined.original, refined.aspect)
-  for (let i = 0; i < values.length; i += 7) {
-    const point = shot.project({ x: p.getX(i), y: p.getY(i), z: p.getZ(i) })!
-    assert.ok(Math.abs(point.x - uv.getX(i)) < 1e-6)
-    assert.ok(Math.abs(point.y + uv.getY(i) - 1) < 1e-6)
+const photo = { width: 4284, height: 5712 }
+test('reconstruction uses one consistent scale, explicit focus and measured depths without ground snapping', () => {
+  const objects = fixture.objects.map((s, i) => (i === 8 ? { ...s, depthCm: 2675 } : s))
+  const scene = reconstruct(JSON.stringify({ ...fixture, objects }), photo)
+  assert.equal(scene.original.target.z, -fixture.focusCm / 100)
+  for (const [i, s] of scene.objects.entries()) {
+    assert.equal(s.origin.z, -objects[i].depthCm / 100)
+    assert.deepEqual(frameBox(projectBox(scene, s, s.origin)), objects[i].box)
   }
-  const faces = geometry.index!.array
-  for (let i = 0; i < faces.length; i += 3) {
-    const z = [0, 1, 2].map((j) => field.values[faces[i + j]])
-    assert.ok(Math.max(...z) / Math.min(...z) < 1.036)
+  const far = scene.objects.at(-1)!
+  assert.equal(constrain(scene, far, { ...far.origin, x: 0 }).z, far.origin.z)
+})
+
+test('meshes use a shared facade direction at all levels of detail, with independent side stairs', () => {
+  for (const heading of [0, -32, 41]) {
+    const objects = [...fixture.objects.slice(2, 5), { ...fixture.objects[3], axis: 0, yaw: 90 }]
+    const scene = reconstruct(JSON.stringify({ ...fixture, objects, headings: [heading] }), photo)
+    const models = sculptScene(scene.objects)
+    for (const [i, { group, proxy, full }] of models.entries()) {
+      group.updateMatrixWorld(true)
+      for (const mesh of [proxy, full!]) {
+        const face = new Vector3(0, 0, 1).transformDirection(mesh.children[0].matrixWorld)
+        const yaw = (Math.atan2(face.x, face.z) * 180) / Math.PI
+        assert.ok(Math.abs(yaw - (i === 3 ? 90 : heading)) < 1e-5, scene.objects[i].name + ' faces ' + yaw)
+      }
+    }
   }
-  geometry.dispose()
 })
 
-test('moving and deleting a foreground object leaves the backdrop fixed and undo restores the mesh', () => {
-  const { geometry, place } = surfaceGeometry(refined, field)
-  const p = geometry.getAttribute('position')
-  const original = p.array.slice()
-  const count = geometry.index!.count
-  place([origins[0], { ...origins[1], x: origins[1].x + 0.5 }])
-  const post = 30 * width + 40,
-    wall = 30 * width + 20
-  assert.ok(Math.abs(p.getX(post) - original[post * 3] - 0.5) < 1e-6)
-  assert.equal(p.getX(wall), original[wall * 3])
-  place([origins[0], null])
-  assert.ok(geometry.drawRange.count < count)
-  for (const i of geometry.index!.array.slice(0, geometry.drawRange.count)) assert.notEqual(field.owners[i], 2)
-  place(origins)
-  assert.equal(geometry.drawRange.count, count)
-  assert.deepEqual(p.array, original)
-  geometry.dispose()
+test('model terrain profiles and independent headings are checked before rendering', () => {
+  const hill = { ...fixture.objects[7], ridge: Array.from({ length: 17 }, (_, i) => i * 7) }
+  const steps = { ...fixture.objects[3], axis: 33, yaw: -20 }
+  const objects = [hill, steps, { ...hill, ridge: [1, 2] }, { ...hill, depthCm: -1 }]
+  const scene = reconstruct(JSON.stringify({ ...fixture, objects }), photo)
+  assert.equal(scene.objects.length, 3)
+  assert.equal(scene.objects[0].ridge![4], 0.28)
+  assert.equal(scene.objects[0].ridge!.at(-1), 1)
+  assert.equal(scene.objects[1].yaw, -Math.PI / 9)
+  assert.equal(scene.objects[2].ridge, undefined)
 })
 
-test('invalid or featureless depth falls back to the original reconstruction', () => {
-  for (const bad of [values.slice(2), new Float32Array(values.length), new Float32Array(values.length).fill(NaN)])
-    assert.equal(refineScene(scene, { width, height, values: bad }), scene)
+test('the idle scene and saved guide use ten times the moving mesh detail with batched architecture', () => {
+  const model = reconstruct(JSON.stringify(fixture), { width: 4284, height: 5712 })
+  const models = sculptScene(model.objects)
+  let moving = 0
+  let total = 0,
+    draws = 0
+  for (const [index, s] of model.objects.entries()) {
+    const { full, proxy } = models[index]
+    assert.ok(full?.visible && !proxy.visible)
+    proxy.traverse((o) => {
+      if (o instanceof Mesh) moving += (o.geometry.index ?? o.geometry.attributes.position).count / 3
+    })
+    let triangles = 0
+    full.traverse((o) => {
+      if (!(o instanceof Mesh)) return
+      draws++
+      triangles += (o.geometry.index ?? o.geometry.attributes.position).count / 3
+      assert.ok(o.geometry.attributes.position.array.every(Number.isFinite))
+      assert.ok(o.geometry.attributes.normal.array.every(Number.isFinite))
+    })
+    total += triangles
+    assert.ok(triangles > 0, s.kind)
+  }
+  assert.ok(total >= 172448 * 10)
+  assert.ok(total >= moving * 10)
+  assert.ok(draws <= 120)
 })
