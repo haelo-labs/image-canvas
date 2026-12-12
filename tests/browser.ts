@@ -215,6 +215,21 @@ async function run() {
       'decomposition preserves plate offsets and labels',
     )
     check(same(flatten(split.doc), flat.canvas), 'pixel-identical recomposite of aligned model fixtures')
+    fixtures.push({ text: JSON.stringify(fixture), assets: [] })
+    await analyze(split.doc, flatten(split.doc), job.signal)
+    const layeredInput = requests.at(-1)!
+    check(layeredInput.task === 'scene' && layeredInput.images.length === 1 &&
+      JSON.stringify(layeredInput) === JSON.stringify(requests[calls]),
+      'flat and separated copies of the same scene submit identical analysis requests')
+    const beforeTransparent = requests.length
+    let transparentError = ''
+    try {
+      await analyze({ ...split.doc, layers: [split.doc.layers[1]] }, fg.canvas, job.signal)
+    } catch (e) {
+      transparentError = (e as Error).message
+    }
+    check(transparentError.includes('opaque') && requests.length === beforeTransparent,
+      'missing background is detected locally before analysis')
     const wide = surface(512, 288)
     wide.drawImage(flat.canvas, 0, 0, 512, 288)
     fixtures.push(
@@ -393,6 +408,16 @@ async function run() {
       check(paths.length === 3 && Array.from(paths).every(p => p.getTotalLength() > 900 && +p.style.opacity > .5)
         && Array.from(host.querySelectorAll<HTMLElement>('.plane')).every(p => p.offsetHeight === 1024),
         'all large plates have bounded previews and projected outlines')
+      fixtures.push({ text: JSON.stringify(fixture), assets: [] })
+      const beforeAnalysis = requests.length
+      await analyze(large.doc, renderer.composite, job.signal)
+      const analysis = requests.at(-1)!
+      const input = analysis.images[0]
+      const preview = await createImageBitmap(new Blob([bytes(input.data)], { type: input.mimeType }))
+      check(requests.length === beforeAnalysis + 1 && analysis.task === 'scene' && analysis.images.length === 1 &&
+        preview.width === 960 && preview.height === 1280 && renderer.composite.width === width &&
+        renderer.composite.height === height, 'expanded 24 MP stack sends one compact preview with the original framing')
+      preview.close()
       renderer.destroy()
       host.remove()
       const reopened = await importFile(new File([await archive(large.doc)], 'layers.zip'))

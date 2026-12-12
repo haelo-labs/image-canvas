@@ -1,7 +1,7 @@
 import { meaningful } from '../src/document/lighting.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { googleFailure, layerResponse, localOrigin, normalize, payload, readReply } from '../server/gemini.ts'
+import { apiFailure, layerResponse, localOrigin, normalize, payload, readReply, rejectedInput } from '../server/gemini.ts'
 import { imageModel, planner, parsePlan, type Photo, type RequestData } from '../src/ai/protocol.ts'
 import { needsStep } from '../src/ai/client.ts'
 import { binary, maskSize } from '../src/ai/masks.ts'
@@ -140,9 +140,30 @@ test('thoughts, fallback previews, text-only answers and incomplete sets cannot 
     'layers',
   )
   assert.deepEqual(result, { assets: [image, image], text: '' })
-  assert.match(googleFailure(429).message, /quota/)
-  assert.match(googleFailure(403).message, /billing/)
-  assert.match(googleFailure(404).message, /unavailable/)
+  assert.match(apiFailure(429).message, /quota/)
+  assert.match(apiFailure(403).message, /billing/)
+  assert.match(apiFailure(404).message, /unavailable/)
+})
+
+test('scene rejections identify known causes without exposing upstream details or blaming the key by default', async () => {
+  const failure = async (error: object) => {
+    async function* reply() { yield Buffer.from(JSON.stringify({ error })) }
+    const result = await rejectedInput(reply(), 'scene')
+    assert.equal(result.status, 400)
+    assert.doesNotMatch(result.message, /unit-canary|google|gemini/i)
+    return result.message
+  }
+  assert.match(await failure({message:'Response schema generated too many states. unit-canary'}), /3D scene format/)
+  assert.match(await failure({details:[{reason:'API_KEY_INVALID'}]}), /API key/)
+  assert.match(await failure({message:'Unsupported image mime_type unit-canary'}), /decoded/)
+  assert.match(await failure({message:'Image dimensions are too small'}), /dimensions/)
+  const generic = await failure({message:'Invalid argument. unit-canary'})
+  assert.match(generic, /scene analysis/)
+  assert.doesNotMatch(generic, /key|format|dimensions/)
+  for (const body of [Buffer.from('not json'), Buffer.alloc(65537)]) {
+    async function* reply() { yield body }
+    assert.equal((await rejectedInput(reply(), 'scene')).message, generic)
+  }
 })
 
 test('layer replies preserve binary files, order and split UTF-8 labels', async () => {
@@ -170,7 +191,7 @@ test('the ordinary image reply limit does not discard large layer sets', async (
     yield Buffer.from(JSON.stringify({ candidates: [{ finishReason: 'STOP', content: { parts } }] }))
   }
   assert.equal((await readReply(reply(), 'layers')).assets.length, 2)
-  await assert.rejects(readReply(reply(), 'image'), /Gemini returned an image too large/)
+  await assert.rejects(readReply(reply(), 'image'), /image is too large/)
 })
 
 test('malformed scene plans cannot inject operations or arbitrary coordinates', () => {
@@ -207,7 +228,7 @@ test('exact local geometry works without credentials and semantic requests fail 
   }
   assert.equal((await makeEdit(job)).doc.layers[1].width, 60)
   job.options.prompt = 'make it metal'
-  await assert.rejects(makeEdit(job), /GEMINI_API_KEY/)
+  await assert.rejects(makeEdit(job), /API key/)
 })
 
 test('refinement threshold ignores tiny movements, but includes order and scale', () => {
@@ -276,7 +297,7 @@ test('archives charge pixel limits to native bitmaps while guarding placements',
   assert.throws(() => read([{ ...item, width: 100001 }]), /placed/)
 })
 
-test('configuration endpoint and missing key never send content to Google', async () => {
+test('configuration endpoint and missing key never send content upstream', async () => {
   const { api } = await import('../server/gemini.ts')
   const run = async (key?: string, status = false) => {
     const handler = api(key)

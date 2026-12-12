@@ -476,8 +476,8 @@ export default function App() {
                 type="button"
                 className="fit spatial-entry"
                 aria-label="Spatial edit"
-                title={!ready ? 'Spatial edit requires a Gemini API key' : analyzed(sessionDoc)
-                  ? 'Open the saved 3D scene' : 'Build a 3D scene with Google · one paid analysis'}
+                title={!ready ? 'Spatial edit requires an API key' : analyzed(sessionDoc)
+                  ? 'Open the saved 3D scene' : 'Build a 3D scene · one paid AI analysis'}
                 disabled={!ready || running || busy || !!mark || !!info?.moving || !!pendingResult.current}
                 onClick={() => {
                   if (!controller.current || active.current) return

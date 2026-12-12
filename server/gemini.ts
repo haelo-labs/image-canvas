@@ -104,9 +104,9 @@ export function normalize(data: Reply, task: RequestData['task']): Result {
   const c = data?.candidates?.[0]
   const reason = c?.finishReason ?? ''
   if (data?.promptFeedback?.blockReason || /SAFETY|PROHIBITED|RECITATION|BLOCKLIST|SPII|IMAGE_OTHER/.test(reason))
-    throw new Failure(422, 'Google declined this request. Try a different image or instruction.')
+    throw new Failure(422, 'The AI service declined this request. Try a different image or instruction.')
   if (reason !== 'STOP' || !Array.isArray(c?.content?.parts))
-    throw new Failure(502, 'Google returned an incomplete result. Try a smaller request.')
+    throw new Failure(502, 'The result was incomplete. Try a smaller request.')
   const assets: Asset[] = []
   let text = ''
   for (const part of c.content.parts) {
@@ -119,7 +119,7 @@ export function normalize(data: Reply, task: RequestData['task']): Result {
       typeof data !== 'string' ||
       !data.length
     )
-      throw new Failure(502, 'Unexpected image format from Google.')
+      throw new Failure(502, 'The result used an unsupported image format.')
     if ((task === 'svg') === (mimeType === 'image/svg+xml')) assets.push({ mimeType, data })
   }
   if (task === 'svg' && !assets.length)
@@ -132,15 +132,33 @@ export function normalize(data: Reply, task: RequestData['task']): Result {
   return { assets, text: text.slice(0, task === 'scene' ? 64000 : 16000) }
 }
 
-export function googleFailure(status: number) {
-  const messages: Record<number, string> = {
-    400: 'Google rejected the input. Check your API key, dimensions and image formats.',
-    401: 'Google rejected the key. Check GEMINI_API_KEY and restart the server.',
-    403: 'Access denied. Check the key, project billing and model access.',
-    404: 'The requested Gemini model is unavailable for this project.',
-    429: 'Gemini quota reached. Check billing or wait before retrying.',
+export function apiFailure(status: number, task?: RequestData['task'], detail = '') {
+  const scene = task === 'scene'
+  if (status === 400) {
+    if (/api[ _-]?key.{0,30}(invalid|expired|not valid|missing)|invalid api key/i.test(detail))
+      return new Failure(status, 'The API key is invalid or expired. Check the key in .env.local.')
+    if (/schema|too many states|constraint.*complex/i.test(detail))
+      return new Failure(
+        status,
+        scene
+          ? 'The 3D scene format was rejected. Your picture is unchanged.'
+          : 'The AI service rejected the requested response format.',
+      )
+    if (/mime[ _-]?type|image format|decode.*image|image.*decode/i.test(detail))
+      return new Failure(status, 'The image could not be decoded. Try a PNG or JPEG copy.')
+    if (/image dimensions|aspect ratio|image size|resolution limit/i.test(detail))
+      return new Failure(status, 'The image dimensions are unsupported for this edit.')
   }
-  return new Failure(status, messages[status] ?? 'Gemini is unavailable. Try again later.')
+  const messages: Record<number, string> = {
+    400: scene
+      ? 'The scene analysis request was rejected. Your picture is unchanged.'
+      : 'The AI service rejected this request.',
+    401: 'Authentication failed. Check the API key in .env.local.',
+    403: 'Access denied. Check the key, project billing and model access.',
+    404: 'The requested AI model is unavailable for this project.',
+    429: 'AI quota reached. Check billing or wait before retrying.',
+  }
+  return new Failure(status, messages[status] ?? 'The AI service is unavailable. Try again later.')
 }
 
 // A stack of PNGs plus base64 and model metadata can exceed the old
@@ -167,9 +185,21 @@ export async function readReply(stream: AsyncIterable<Buffer>, task: RequestData
   const layers = task === 'layers'
   const limit = layers ? layerReplyLimit : (task === 'upscale' ? 230 : 94) * MiB
   const reason = layers
-    ? 'Gemini returned more layer data than this editor can load. Try isolating one subject.'
-    : 'Gemini returned an image too large for this editor.'
+    ? 'The returned layers are too large to load. Try isolating one subject.'
+    : 'The returned image is too large for this editor.'
   return normalize(await read(stream, limit, reason), task)
+}
+
+// Only classify a small error body. Never pass upstream text, identifiers,
+// request data or credentials through to the browser.
+export async function rejectedInput(stream: AsyncIterable<Buffer>, task: RequestData['task']) {
+  const body = await read(stream, 64 * 1024, 'Error body too large').catch(() => null)
+  const detail = body?.error
+  const reasons = Array.isArray(detail?.details)
+    ? detail.details.map((item: { reason?: string }) => item?.reason).filter((value: unknown) => typeof value === 'string')
+    : []
+  if (typeof detail?.message === 'string') reasons.push(detail.message)
+  return apiFailure(400, task, reasons.join(' '))
 }
 
 // Use native binary files on the loopback connection. Avoid stringifying the
@@ -186,7 +216,7 @@ export function layerResponse(result: Result) {
 function generate(input: RequestData, key: string, signal: AbortSignal) {
   const body = JSON.stringify(payload(input))
   if (Buffer.byteLength(body) > 20_000_000)
-    throw new Failure(413, 'Gemini inline inputs exceed 20 MB. Use smaller images or fewer references.')
+    throw new Failure(413, 'The upload exceeds 20 MB. Use smaller images or fewer references.')
   const model = input.task === 'plan' || input.task === 'scene' ? planner : imageModel
   return new Promise<Result>((resolve, reject) => {
     const req = request(
@@ -202,9 +232,13 @@ function generate(input: RequestData, key: string, signal: AbortSignal) {
         signal,
       },
       (response) => {
+        if (response.statusCode === 400) {
+          void rejectedInput(response, input.task).then(reject, reject)
+          return
+        }
         if (response.statusCode !== 200) {
           response.destroy()
-          return reject(googleFailure(response.statusCode || 502))
+          return reject(apiFailure(response.statusCode || 502, input.task))
         }
         readReply(response, input.task).then(resolve, reject)
       },
@@ -238,7 +272,7 @@ export function api(key?: string) {
       if (req.method !== 'POST' || !localOrigin(req) || req.headers['content-type'] !== 'application/json')
         throw new Failure(403, 'AI is available only on the local server.')
       if (req.headers['x-canvas-status'] === '1') return res.end(JSON.stringify({ configured: !!key }))
-      if (!key) throw new Failure(503, 'Set GEMINI_API_KEY in .env.local and restart the editor.')
+      if (!key) throw new Failure(503, 'Add your API key to .env.local and restart the local server.')
       if (running) throw new Failure(429, 'An image request is already in progress.')
       running = acquired = true
       const input: RequestData = await read(req, 20_000_000, 'The upload exceeds 20 MB. Remove a reference.')
@@ -268,10 +302,10 @@ export function api(key?: string) {
       res.end(
         JSON.stringify({
           error: signal.aborted
-            ? 'Gemini timed out. Try a smaller request.'
+            ? 'The request timed out. Try a smaller edit.'
             : e instanceof Failure
               ? e.message
-              : 'Couldn’t reach Google. Check your connection.',
+              : 'Couldn’t reach the AI service. Check your connection.',
         }),
       )
     } finally {

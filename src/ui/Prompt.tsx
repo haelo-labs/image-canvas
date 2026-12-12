@@ -135,7 +135,7 @@ export function Prompt(props: Props) {
   const action = mark?.kind === 'isolate' ? 'Isolate' : doc ? 'Apply' : 'Generate'
   const hint = ready
     ? 'AI edits use paid requests. Each generated layer is billed separately.'
-    : 'Local mode · Add GEMINI_API_KEY to enable AI'
+    : 'Local mode · Add an API key to enable AI'
   const live = textStyle(layer)
   useEffect(() => {
     const el = field.current!

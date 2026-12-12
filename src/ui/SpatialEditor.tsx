@@ -196,7 +196,7 @@ export function SpatialEditor({ doc, source, close, apply }: Props) {
             disabled={!moved || inspect}
             onClick={render}
             title={
-              moved ? 'Send one image edit to Google. May incur a charge.' : 'Move an object to render the photo'
+              moved ? 'Render the photo with one paid AI edit' : 'Move an object to render the photo'
             }
           >
             <Check size={16} /> Done &amp; render
@@ -221,7 +221,7 @@ export function SpatialEditor({ doc, source, close, apply }: Props) {
             <>
               <LoaderCircle className="studio-spinner" size={25} />
               Building your 3D scene
-              <small>Google is estimating shapes and depth from this picture.</small>
+              <small>Estimating shapes and depth from your picture…</small>
               <button onClick={close}>Cancel</button>
             </>
           )}

@@ -2,7 +2,15 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Box3, Vector3 } from 'three'
 import { payload, normalize } from '../server/gemini.ts'
-import { changes, constrain, frameBox, projectBox, reconstruct, sceneSchema } from '../src/spatial/model.ts'
+import {
+  changes,
+  constrain,
+  frameBox,
+  projectBox,
+  reconstruct,
+  reconstructPrompt,
+  sceneSchema,
+} from '../src/spatial/model.ts'
 import { spatialPrompt } from '../src/spatial/render.ts'
 import { photoCamera } from '../src/spatial/viewport.ts'
 import { sculpt } from '../src/spatial/geometry.ts'
@@ -21,6 +29,7 @@ test('scene analysis uses exactly one picture, a fixed schema and a text respons
   }
   const config = payload(input).generationConfig
   assert.equal(config.responseJsonSchema, sceneSchema)
+  assert.doesNotMatch(JSON.stringify(config.responseJsonSchema), /"minItems"|"maxItems"|"enum"/)
   assert.equal(config.responseMimeType, 'application/json')
   assert.throws(() => payload({ ...input, images: [] }))
   assert.throws(() => payload({ ...input, images: [...input.images, ...input.images] }))
@@ -28,6 +37,24 @@ test('scene analysis uses exactly one picture, a fixed schema and a text respons
   const reply = { candidates: [{ finishReason: 'STOP', content: { parts: [{ text }] } }] }
   assert.equal(normalize(reply, 'scene').text, text)
   assert.throws(() => normalize(reply, 'image'))
+})
+
+test('scene output limits and tuple lengths are enforced locally', () => {
+  const tower = fixture.objects[2]
+  const part = { shape: 'box', values: [20, 40, 50, 70, 80, 40, 0] }
+  const items = [
+    { ...tower, box: [1, 2, 3] },
+    { ...tower, kind: 'unknown' },
+    { ...tower, parts: [{ ...part, values: [20, 40] }], joints: Array(13).fill([10, 20]) },
+    { ...tower, parts: Array(18).fill(part) },
+  ]
+  const { objects } = reconstruct(JSON.stringify({ ...fixture, objects: items }), photo)
+  assert.equal(objects.length, 2)
+  assert.equal(objects[0].joints, undefined)
+  assert.deepEqual(objects[0].parts, [])
+  assert.equal(objects[1].parts.length, 12)
+  assert.match(reconstructPrompt, /1 to 24/)
+  assert.match(reconstructPrompt, /pagoda/)
 })
 
 test('the locked perspective camera reproduces the measured frame at each depth', () => {

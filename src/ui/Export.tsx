@@ -52,7 +52,7 @@ export function Export({
         Editable SVG
       </button>
       <hr />
-      <p>{ready ? 'Nano Banana 3 · Paid upscale' : 'AI upscale requires a local API key'}</p>
+      <p>{ready ? 'AI upscaling uses paid requests' : 'AI upscale requires a local API key'}</p>
       {['2K', '4K', '8K'].map((size) => (
         <button key={size} disabled={busy || !ready} onClick={() => run(size)}>
           <Sparkles />

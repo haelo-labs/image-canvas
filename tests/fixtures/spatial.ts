@@ -1,5 +1,5 @@
 function object(name: string, kind: string, box: number[], distance: number, thickness: number, yaw = 0, count = 1) {
-  return { name, kind, box, distance, thickness, yaw, count, parts: [] }
+  return { name, kind, box, distance, thickness, yaw, count, joints: [], parts: [] }
 }
 
 export const fixture = {

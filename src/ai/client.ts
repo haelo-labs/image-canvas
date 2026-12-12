@@ -3,7 +3,7 @@ import type { Asset, Photo, RequestData } from './protocol.ts'
 
 const endpoint = '/api/canvas'
 export const missingKey =
-  'AI is off. Set GEMINI_API_KEY in .env.local and restart the local server. Local editing still works.'
+  'AI is off. Add your API key to .env.local and restart the local server. Local editing still works.'
 
 export async function configured() {
   if (location.protocol === 'file:' || !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname))

@@ -89,7 +89,7 @@ export async function renderSpatial(
   const result = await generate({ task: 'mask', prompt: spatialPrompt(moves), images }, signal)
   signal.throwIfAborted()
   const asset = result.assets[0]
-  if (!asset) throw new Error('Google returned no image. Your placement is still here.')
+  if (!asset) throw new Error('No image was returned. Your placement is still here.')
   const output = await decode(
     asset instanceof Blob ? asset : new Blob([bytes(asset.data)], { type: asset.mimeType }),
   )
