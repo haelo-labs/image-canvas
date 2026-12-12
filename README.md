@@ -26,7 +26,7 @@ For a standalone copy, run `npm run portable` and open `offline/index.html` in a
    GEMINI_API_KEY=replace_with_your_key
    ```
 
-3. Restart `npm run dev` or `npm run preview` and open the local HTTP address. Hover over **Generate** or **Apply** to check whether the server has a key. Only an actual request can establish access, quota and billing. Never prefix a secret with `VITE_`.
+3. Restart `npm run dev` or `npm run preview` and open the local HTTP address. Hover over the up arrow in the prompt bar to check whether the server has a key. Only an actual request can establish access, quota and billing. Never prefix a secret with `VITE_`.
 4. Type your request directly. Most prompts use Neon for planning and can then issue a Nano Banana 3 request. A plain `separate into layers` request on a photo goes straight to the image model. Each generated layer can be billed separately. There is no model fallback or automatic retry.
 
 The server sends requests to fixed Google model endpoints. It accepts matching local HTTP origins and loopback connections only, with one active request per server. Keep it on your own machine. This is a local development and preview service, without public authentication or per-user budgets. Do not expose it through a public proxy.
@@ -35,8 +35,8 @@ Opening a file is local. With a key configured, submitting an AI prompt or movin
 
 ## Use the composer
 
-- **Create** — Type a description and press Enter. Shift + Enter inserts a line break. Ask for a transparent asset, a layered composition or an editable SVG directly. The editor picks a working resolution from the image and task. Include a size or aspect such as `1K` or `16:9` in the prompt if needed. Use **+ → Add references** to supply up to eight images. Click a thumbnail to remove it.
-- **Separate** — Open a photo and type `separate into layers`, describe individual objects to extract, or use **+ → Point to isolate**, tap the subject and press **Isolate**. The resulting stack expands. Select an existing layer before separating it further.
+- **Create** — Type a description and press Enter or click the up arrow. Shift + Enter inserts a line break. Ask for a transparent asset, a layered composition or an editable SVG directly. The editor picks a working resolution from the image and task. Include a size or aspect such as `1K` or `16:9` in the prompt if needed. Use **+ → Add references** to supply up to eight images. Click a thumbnail to remove it.
+- **Separate** — Open a photo and type `separate into layers`, describe individual objects to extract, or use **+ → Point to isolate**, tap the subject and click the up arrow. The resulting stack expands. Select an existing layer before separating it further.
 - **Direct an edit** — Click a layer to target it. Clear its name in the prompt bar to work on the entire scene. Describe the change, such as `insert a vase`, `replace the background` or `keep the silhouette and make this brass`. Requesting a whole-scene variation with a new aspect ratio creates a single image. Undo restores the previous layers.
 - **Work precisely** — Use **+ → Paint a strict region** to paint, erase and size a mask. A transparent patch preserves pixels outside the mark. **Sketch a scene guide** gives the model visual context and permits a soft margin. Press Escape to leave the region tools.
 - **Move an object** — Placement changes appear immediately. With a key configured, a significant move, resize or reorder of a raster in a layered document starts a paid lighting adjustment after two seconds. **Skip** keeps the placement without sending that request. **Cancel** after dispatch may still incur charges. The adjustment updates only the moved layer. **Compare** and **Revert** use the same history as undo and redo.

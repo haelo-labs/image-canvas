@@ -213,14 +213,24 @@ textarea {
 textarea::placeholder { color: #97979f }
 .generation { display: flex }
 .generation button {
-  font-size: 14px;
-  font-weight: 510;
-  gap: 8px;
+  width: 40px;
   height: 40px;
-  padding: 0 18px;
-  border-radius: 25px;
+  border-radius: 50%;
   background: #ffffff12;
   color: #a3a3ab;
+}
+.generation .lucide-arrow-up { stroke-width: 2.2 }
+.generation button.active { background: #d3cbff; color: #242135 }
+.generation button.active:hover { background: #e2ddff }
+.generation button.stop {
+  width: auto;
+  padding: 0 18px;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 510;
+  border-radius: 25px;
+  color: white;
+  background: #ffffff24;
 }
 .workspace {
   position: absolute;
@@ -436,8 +446,8 @@ dd { color: #b5b5bf; margin: 0; text-align: right }
   .dock { width: calc(100vw - 28px); gap: 13px }
   .prompt { gap: 12px; padding: 8px }
   textarea { font-size: 16px }
-  .generation span:not(.tooltip), .tip { display: none }
-  .generation button { width: 40px; padding: 0 }
+  .generation .stop span, .tip { display: none }
+  .generation button.stop { width: 40px; padding: 0 }
   .hint { font-size: 12px; gap: 6px }
   .hint strong { max-width: 35vw }
   .spread { flex-shrink: 0 }
@@ -472,9 +482,6 @@ dd { color: #b5b5bf; margin: 0; text-align: right }
 /* Composer menus share the translucent surface and spacing of the stack picker. */
 .prompt { gap: 9px }
 .prompt textarea { padding-inline: 5px }
-.generation button.active { background: #d3cbff; color: #242135 }
-.generation button.active:hover { background: #e2ddff }
-.generation button.stop { color: white; background: #ffffff24 }
 
 .menu summary {
   display:flex;

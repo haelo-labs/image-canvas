@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
+  ArrowUp,
   Brush,
   Eraser,
   ImagePlus,
@@ -132,6 +133,9 @@ export function Prompt(props: Props) {
   const file = useRef<HTMLInputElement>(null)
   const field = useRef<HTMLTextAreaElement>(null)
   const action = mark?.kind === 'isolate' ? 'Isolate' : doc ? 'Apply' : 'Generate'
+  const hint = ready
+    ? 'AI edits use paid requests. Each generated layer is billed separately.'
+    : 'Local mode · Add GEMINI_API_KEY to enable AI'
   const live = textStyle(layer)
   useEffect(() => {
     const el = field.current!
@@ -323,13 +327,19 @@ export function Prompt(props: Props) {
           <button
             type="button"
             className={pending ? 'stop' : ready || prompt ? 'active' : ''}
-            title={pending ? 'Cancel request' : ready ? 'AI edits use paid requests. Each generated layer is billed separately.' : 'Local mode · Add GEMINI_API_KEY to enable AI'}
+            title={pending ? 'Cancel request' : `${action} · ${hint}`}
             aria-label={pending ? 'Cancel request' : action}
             onClick={pending ? props.cancel : submit}
             disabled={adding && !pending}
           >
-            {pending ? <Square size={15} /> : <Sparkles size={17} />}
-            <span>{pending ? 'Stop' : action}</span>
+            {pending ? (
+              <>
+                <Square size={15} />
+                <span>Stop</span>
+              </>
+            ) : (
+              <ArrowUp size={22} aria-hidden="true" />
+            )}
           </button>
         </div>
       </div>
