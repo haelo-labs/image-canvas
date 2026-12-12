@@ -220,24 +220,6 @@ textarea::placeholder { color: #97979f }
   background: #ffffff12;
   color: #a3a3ab;
 }
-.tooltip {
-  position: absolute;
-  right: 10px;
-  bottom: calc(100% + 10px);
-  background: #2c2c32;
-  color: #e9e9ee;
-  border-radius: 10px;
-  font-size: 12px;
-  letter-spacing: -.015em;
-  white-space: nowrap;
-  padding: 9px 12px;
-  opacity: 0;
-  transform: translateY(4px);
-  pointer-events: none;
-  transition: opacity .16s, transform .16s;
-}
-.generation:hover .tooltip, .prompt:has(textarea:focus) .tooltip { opacity: 1; transform: none }
-.dock:has(textarea:focus, .generation:hover) .hint { visibility: hidden }
 .workspace {
   position: absolute;
   inset: clamp(60px, 9vh, 110px) 0 calc(var(--bottom) + 108px);
@@ -475,3 +457,138 @@ dd { color: #b5b5bf; margin: 0; text-align: right }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important }
 }
+
+/* Composer menus share the translucent surface and spacing of the stack picker. */
+.prompt { gap: 9px }
+.prompt textarea { padding-inline: 5px }
+.generation button.active { background: #d3cbff; color: #242135 }
+.generation button.active:hover { background: #e2ddff }
+.generation button.stop { color: white; background: #ffffff24 }
+
+.menu summary {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  cursor:pointer;
+  transition: background .2s, color .2s;
+}
+.menu summary::-webkit-details-marker { display:none }
+.menu summary:focus-visible { outline:2px solid #c5bef8; outline-offset:3px }
+.menu { flex-shrink:0; pointer-events:auto; align-self:center }
+.menu[open] summary, .accent { color:#d3cbff; background:#c5bef81c }
+.target {
+  height:36px;
+  max-width:142px;
+  white-space:nowrap;
+  border-radius:18px;
+  background:#c5bef811;
+  color:#d3cbff;
+  padding:0 10px;
+  font-size:12px;
+  font-weight:500;
+  gap:6px;
+}
+.target:hover { background:#c5bef822 }
+.target span { overflow:hidden; text-overflow:ellipsis }
+.popover {
+  position:absolute;
+  bottom:calc(100% + 12px);
+  left:0;
+  z-index:6;
+  width:min(255px,calc(100vw - 32px));
+  border:1px solid #ffffff24;
+  border-radius:19px;
+  padding:7px;
+  background:#202024fa;
+  backdrop-filter:blur(20px);
+  box-shadow:0 12px 50px #0006;
+  font-size:13px;
+  animation:appear .16s ease-out;
+  overflow:auto;
+  max-height: min(60dvh,430px);
+}
+.settings .popover,.export .popover { left:auto;right:0 }
+.export .popover { top:calc(100% + 10px); bottom:auto }
+.popover label,.popover button {
+  display:flex;
+  width:100%;
+  gap:9px;
+  padding:10px;
+  border-radius:12px;
+  letter-spacing:-.02em;
+  align-items:center;
+  justify-content:flex-start;
+  text-align:left;
+}
+.popover label { justify-content:space-between; color:#d7d6df; padding:8px 10px }
+.popover p,.popover small { color:#b5b5bf; font-size:12px }
+.popover small { margin-left:auto }
+.popover p { margin:6px 10px; line-height:1.55 }
+.popover button:disabled { opacity:.45 }
+.popover button:enabled:hover { background:#ffffff0f }
+.popover svg { width:16px; height:16px }
+.popover hr { border:0; border-top:1px solid #ffffff16; margin:5px }
+.popover select,.popover input:not([type=checkbox]) {
+  max-width:135px;
+  font:inherit;
+  color:inherit;
+  background:#ffffff0f;
+  border-radius:7px;
+  padding:5px;
+  border:1px solid #ffffff16;
+}
+.popover option { background:#212125 }
+.popover input[type=color] { padding:2px; width:45px }
+input { accent-color:#c5bef8 }
+.notice,.brush-controls,.refs {
+  display:flex;
+  align-items:center;
+  max-width:100%;
+  gap:9px;
+  pointer-events:auto;
+  border-radius:22px;
+  padding:6px 12px;
+  font-size:13px;
+  letter-spacing:-.02em;
+  color:#dedde6;
+  background:#222226ef;
+  border:1px solid #ffffff1a;
+  box-shadow:0 5px 16px #0002;
+  backdrop-filter:blur(20px);
+  animation:appear .2s ease-out;
+}
+.notice button,.error button:not(.icon) { color:#dad2ff; font-weight:550; padding:5px 3px }
+.notice button:hover { color:white }
+.notice.working svg { animation:pulse 1.8s ease-in-out infinite alternate; color:#c5bef8 }
+@keyframes pulse { from { opacity:.4; scale:.86 } to { opacity:1; scale:1.06 } }
+.notice,.error { overflow-wrap:anywhere; max-height:20vh; overflow:auto }
+.brush-controls { padding:4px 8px; gap:4px }
+.brush-controls span { margin:0 6px }
+.brush-controls button { border-radius:50%; width:30px; height:30px }
+.brush-controls input { width:min(20vw,110px) }
+.brush-controls [aria-pressed=true] { color:#d3cbff; background:#c5bef82b }
+.marks { position:absolute; pointer-events:none; top:0; left:0; transform-origin:0 0; opacity:.65 }
+.refs { padding:4px; border-radius:15px; gap:5px; overflow-x:auto }
+.refs button { position:relative; flex-shrink:0 }
+.refs img { width:44px; height:40px; border-radius:11px; object-fit:cover }
+.refs svg { position:absolute; right:1px; top:1px; background:#101014aa; border-radius:9px }
+@media (max-width:680px) {
+  .prompt { gap:3px }
+  .target { width:42px; gap:2px }
+  .target span { display:none }
+  .editing .actions { gap:0 }
+  .editing .brand { gap:5px }
+  .fit { padding:0 9px; gap:4px }
+  .brush-controls, .notice { font-size:12px }
+  .popover input { font-size:16px }
+}
+@media (max-width:400px) {
+  .editing .file-name { display:none }
+  .brush-controls span { max-width:80px }
+}
+
+.shadow-settings summary { padding:10px; justify-content:space-between; border-radius:12px }
+.shadow-settings summary:hover { background:#ffffff0f }
+.shadow-settings summary::after { content:'+'; color:#b5b5bf }
+.shadow-settings[open] summary::after { content:'−' }
+.workspace:has(.marks) .flat-hover { display:none }

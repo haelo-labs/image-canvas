@@ -1,0 +1,241 @@
+// Dev-server-only harness. The fixture transport is confined to this test page.
+import { makeEdit, type Job } from '../src/ai/edit.ts'
+import { photo } from '../src/ai/client.ts'
+import { flatten, surface } from '../src/document/composite.ts'
+import { archive, svgExport } from '../src/document/export.ts'
+import { dispose, importFile } from '../src/document/import.ts'
+import { prepare } from '../src/canvas/renderer.ts'
+import { openPhoto } from '../src/document/photo.ts'
+import { setLayerPosition } from '../src/document/model.ts'
+import { changeText, openSVG, sanitizeSVG, textStyle } from '../src/document/svg.ts'
+import type { RequestData, Result } from '../src/ai/protocol.ts'
+
+const log = (s: string) => (document.querySelector('#log')!.textContent += s + '\n')
+function check(value: unknown, label: string) {
+  if (!value) throw new Error(label)
+  log('PASS  ' + label)
+}
+function pixels(c: HTMLCanvasElement) {
+  return c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data
+}
+function same(a: HTMLCanvasElement, b: HTMLCanvasElement) {
+  const x = pixels(a),
+    y = pixels(b)
+  return x.length === y.length && x.every((v, i) => y[i] === v)
+}
+
+// Opt in to the full-size renderer allocation with ?large.
+async function checkCameraImport() {
+  const width = 5712, height = 4284
+  const ctx = surface(width, height)
+  ctx.fillStyle = '#339966'
+  ctx.fillRect(0, 0, width, height)
+  const jpeg = await new Promise<Blob | null>(resolve => ctx.canvas.toBlob(resolve, 'image/jpeg'))
+  ctx.canvas.width = 0
+  if (!jpeg || jpeg.type !== 'image/jpeg') throw new Error('Could not encode the test JPEG.')
+  const doc = await importFile(new File([jpeg], 'camera.jpeg', { type: jpeg.type }))
+  try {
+    const { flat, textures } = prepare(doc)
+    check(
+      flat.width === width && flat.height === height && textures[0].alpha.length === width * height &&
+        flat.getContext('2d')!.getImageData(width - 1, height - 1, 1, 1).data[1] > 140,
+      '5712 × 4284 JPEG opens and renders at full resolution',
+    )
+    flat.width = 0
+    textures.forEach(t => { t.canvas.width = 0 })
+  } finally {
+    dispose(doc)
+  }
+  const ref = await openPhoto(new File([jpeg], 'reference.jpeg'), 1280)
+  check(ref.image.width === 1280 && ref.image.height === 960, 'large reference decodes straight to its target')
+  ref.image.close()
+  // EXIF orientation 6 rotates the encoded landscape frame into a portrait.
+  const exif = Uint8Array.of(
+    255, 225, 0, 34, 69, 120, 105, 102, 0, 0, 73, 73, 42, 0, 8, 0, 0, 0,
+    1, 0, 18, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0,
+  )
+  const portrait = new File([jpeg.slice(0, 2), exif, jpeg.slice(2)], 'portrait.jpg', { type: jpeg.type })
+  const rotated = await importFile(portrait, 1280)
+  check(rotated.width === 960 && rotated.height === 1280 && rotated.original?.height === width,
+    'working copy respects EXIF orientation')
+  dispose(rotated)
+  const panorama = surface(16384, 128)
+  panorama.fillStyle = '#0088ff'
+  panorama.fillRect(8192, 0, 8192, 128)
+  const png = await new Promise<Blob | null>(resolve => panorama.canvas.toBlob(resolve))
+  panorama.canvas.width = 0
+  if (!png) throw new Error('Could not encode the panorama.')
+  const file = new File([png], 'panorama.png', { type: 'image/png' })
+  const copy = await importFile(file)
+  try {
+    check(copy.original?.file === file && copy.original.width === 16384 && copy.original.height === 128 &&
+      copy.width === 8192 && copy.height === 64, 'panorama fits the canvas and retains the original file')
+    const preview = flatten(copy).getContext('2d')!
+    check(preview.getImageData(100, 25, 1, 1).data[3] === 0 &&
+      preview.getImageData(8000, 25, 1, 1).data[2] > 240, 'working copy preserves transparency and both edges')
+    preview.canvas.width = 0
+  } finally {
+    dispose(copy)
+  }
+}
+
+async function run() {
+  if (new URLSearchParams(location.search).has('large')) await checkCameraImport()
+  const status = await fetch('/api/canvas', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Canvas-Status': '1' },
+    body: '{}',
+  })
+  const result = await status.json()
+  check(
+    status.ok && Object.keys(result).length === 1 && typeof result.configured === 'boolean',
+    'proxy returns configuration state without credentials',
+  )
+  const poster = await (await fetch('./fixtures/poster.svg')).text()
+  const unsafe = await (await fetch('./fixtures/unsafe.svg')).text()
+  for (const [i, s] of [
+    unsafe,
+    '<svg><image href="https://invalid.invalid/"/></svg>',
+    '<svg><rect style="fill:url(https://invalid.invalid/)"/></svg>',
+    '<svg><g onclick="alert(1)"/></svg>',
+    '<!DOCTYPE svg><svg/>',
+    '<svg><foreignObject/></svg>',
+  ].entries()) {
+    let rejected = false
+    try {
+      sanitizeSVG(s)
+    } catch {
+      rejected = true
+    }
+    check(rejected, 'reject unsafe SVG ' + i)
+  }
+  const doc = await openSVG(poster, 'Poster')
+  const title = await changeText(doc.layers[3], { content: 'Summer', font: 'Arial', color: '#440022' })
+  const edited = setLayerPosition({ ...doc, layers: doc.layers.map((l, i) => (i === 3 ? title : l)) }, title.id, {
+    x: 135,
+    width: 260,
+  })
+  const restored = await importFile(new File([await archive(edited)], 'poster.zip'))
+  check(
+    textStyle(restored.layers[3])?.content === 'Summer' && textStyle(restored.layers[3])?.color === '#440022',
+    'ZIP retains editable text',
+  )
+  check(same(flatten(restored), flatten(edited)), 'ZIP restores exact composite after resize')
+  const graphic = await openSVG(await (await svgExport(edited)).text(), 'Reopened')
+  check(
+    graphic.layers.length === 5 && textStyle(graphic.layers[3])?.content === 'Summer',
+    'SVG reopens with live text and independent elements',
+  )
+  check(Math.abs(graphic.layers[3].x - 135) <= 1, 'SVG preserves edited placement')
+  const bg = surface(512, 512),
+    fg = surface(512, 512)
+  bg.fillStyle = '#9b7a3d'
+  bg.fillRect(0, 0, 512, 512)
+  fg.fillStyle = '#0c176d'
+  fg.fillRect(90, 120, 70, 100)
+  fg.clearRect(90, 120, 20, 20)
+  const background = await photo(bg.canvas),
+    object = await photo(fg.canvas)
+  const requests: RequestData[] = []
+  const fixtures: Result[] = []
+  const original = window.fetch
+  window.fetch = async (url, init) => {
+    if (url !== '/api/canvas') throw new Error('Unexpected request')
+    requests.push(JSON.parse(String(init?.body)))
+    const response = fixtures.shift()
+    if (!response) throw new Error('No matching fixture')
+    return Response.json(response)
+  }
+  try {
+    const job: Job = {
+      options: { prompt: 'Create', mode: 'image', references: [object], strict: false, size: '1K' },
+      configured: true,
+      status: () => {},
+      signal: new AbortController().signal,
+    }
+    fixtures.push({ assets: [background], text: '' })
+    const initial = (await makeEdit(job)).doc
+    check(
+      requests[0].images.length === 1 && initial.layers.length === 1,
+      'new document from reference and image response',
+    )
+    const flat = surface(512, 512)
+    flat.drawImage(bg.canvas, 0, 0)
+    flat.drawImage(fg.canvas, 0, 0)
+    const source = { ...initial, layers: [{ ...initial.layers[0], image: await createImageBitmap(flat.canvas) }] }
+    fixtures.push(
+      { assets: [], text: '{"action":"layers","names":["Paper","Tile"]}' },
+      { assets: [background, object], text: '' },
+    )
+    const split = await makeEdit({
+      ...job,
+      doc: source,
+      options: { ...job.options, mode: 'auto', prompt: 'Separate elements' },
+    })
+    check(
+      split.doc.layers[1].x === 90 && split.doc.layers[1].y === 120 && split.doc.layers[1].name === 'Tile',
+      'decomposition preserves plate offsets and labels',
+    )
+    check(same(flatten(split.doc), flat.canvas), 'pixel-identical recomposite of aligned model fixtures')
+    const moved = setLayerPosition(split.doc, split.doc.layers[1].id, { x: 210 })
+    check(
+      same(flatten({ ...moved, layers: moved.layers.slice(0, 1) }), bg.canvas),
+      'reconstructed plate is independent',
+    )
+    const moving = moved.layers[1]
+    fixtures.push({ assets: [await photo(moving.image)], text: '' })
+    const adapted = await makeEdit({ ...job, doc: moved, layer: moving, previous: split.doc })
+    check(
+      adapted.doc.layers[0] === moved.layers[0] &&
+        adapted.doc.layers[1].x === 210 &&
+        requests.at(-1)?.images.length === 4,
+      'refinement uses current, previous, target and reference images without changing unrelated layers',
+    )
+    fixtures.push({ assets: [object], text: '' })
+    const inserted = await makeEdit({ ...job, doc: initial, options: { ...job.options, mode: 'insert' } })
+    check(
+      inserted.doc.layers.length === 2 && inserted.doc.layers[0] === initial.layers[0],
+      'new object gets its own plate',
+    )
+    const guide = surface(512, 512)
+    guide.fillRect(111, 22, 80, 40)
+    const blue = surface(512, 512)
+    blue.fillStyle = '#3366ff'
+    blue.fillRect(0, 0, 512, 512)
+    fixtures.push({ assets: [await photo(blue.canvas)], text: '' })
+    const patch = await makeEdit({
+      ...job,
+      doc: source,
+      options: { ...job.options, mark: { kind: 'strict', canvas: guide.canvas } },
+    })
+    const reference = surface(512, 512)
+    reference.drawImage(flat.canvas, 0, 0)
+    reference.fillStyle = '#3366ff'
+    reference.fillRect(111, 22, 80, 40)
+    check(
+      same(flatten(patch.doc), reference.canvas),
+      'strict edit rejects every changed pixel beyond the original mask',
+    )
+    fixtures.push({ assets: [background, background], text: '' })
+    let refused = false
+    try {
+      await makeEdit({ ...job, doc: source, options: { ...job.options, mode: 'layers' } })
+    } catch {
+      refused = true
+    }
+    check(refused && same(flatten(source), flat.canvas), 'opaque foreground refused with source untouched')
+    const abort = new AbortController()
+    abort.abort()
+    const before = requests.length
+    try {
+      await makeEdit({ ...job, signal: abort.signal })
+    } catch {
+      /* expected */
+    }
+    check(requests.length === before, 'cancelled request never dispatched')
+  } finally {
+    window.fetch = original
+  }
+  log('All browser checks passed')
+}
+run().catch((error) => log('FAIL  ' + error.message + '\n' + error.stack))

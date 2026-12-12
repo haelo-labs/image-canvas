@@ -8,10 +8,15 @@ export interface Layer<T = ImageBitmap> extends Rect {
   opacity: number
   visible: boolean
   image: T
+  /** Self-contained, sanitized SVG in local source coordinates. */
+  svg?: string
+  generated?: boolean
+  shadow?: import('./shadow.ts').Shadow
 }
 
 export interface ImageDocument<T = ImageBitmap> extends Size {
   name: string
+  context?: readonly string[]
   /** In painter's order, back to front. */
   layers: readonly Layer<T>[]
 }

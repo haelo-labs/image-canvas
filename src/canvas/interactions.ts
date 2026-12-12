@@ -10,6 +10,9 @@ export interface ViewInfo {
   expanded: boolean
   overlay: boolean
   hasGrip: boolean
+  id?: string
+  canUndo: boolean
+  canRedo: boolean
   selection?: string
   slot: number
   count: number
@@ -19,7 +22,10 @@ export interface ViewInfo {
 
 export type Picker = Point & { items: { id: string; name: string; position: number }[]; selected: string | null }
 
+export type Brush = {canvas: HTMLCanvasElement; radius: number; erase: boolean}
+
 type Intent =
+  | { kind: 'paint'; brush: Brush }
   | { kind: 'pan' }
   | { kind: 'pick'; ids: string[]; cycle: boolean }
   | { kind: 'spread'; hint: boolean }
@@ -39,12 +45,13 @@ const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
 const middle = (a: Point, b: Point) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
 
 export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: ImageDocument,
-  onChange: (doc: ImageDocument) => void, onInfo: (info: ViewInfo) => void,
+  onChange: (doc: ImageDocument, previous: ImageDocument, moved?: string) => void, onInfo: (info: ViewInfo) => void,
   showPicker: (picker: Picker | null) => void = () => {}) {
   let doc = original
   let camera = initialCamera()
-  const count = scene.layers.length
+  let count = scene.layers.length
   const touches = new Map<number, Point>()
+  let brush: Brush | null = null
   let selected: string | null = null
   let gesture: Gesture | null = null
   let pointer: Point | null = null
@@ -76,7 +83,10 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
     else camera.travel += (travelGoal - camera.travel) * (1 - Math.exp(-dt / 68))
     const hover = gesture?.active || space || touches.size > 1 ? null : pointer
     const animating = scene.draw(camera, selected, move, hover, preview)
-    if (gesture?.active) {
+    if (brush && !camera.open) {
+      brush.canvas.style.transform = host.querySelector<HTMLCanvasElement>('.flat')!.style.transform
+      host.style.cursor = 'crosshair'
+    } else if (gesture?.active) {
       const intent = gesture.intent
       host.style.cursor = intent.kind === 'resize' ? resizeCursor(intent.handle) :
         intent.kind === 'spread' ? 'ew-resize' : intent.kind === 'translate' ? 'move' : 'grabbing'
@@ -89,6 +99,7 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
       zoom: Math.round(camera.zoom * 100), expanded: camera.open > 0,
       overlay: camera.zoom > 1 || Math.abs(camera.y) > 16 || Math.abs(camera.travel) > .5,
       hasGrip: !scene.grip.hidden,
+      id: layers[index]?.id, canUndo: !!past.length, canRedo: !!future.length,
       selection: layers[index]?.name, slot: move ? Math.round(move.slot) : index,
       count, moving: !!move || !!preview,
       dimensions: box ? `${Math.round(box.width)} × ${Math.round(box.height)} px` : undefined,
@@ -122,6 +133,7 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
     invalidate()
   }
   function expand(delta: number) {
+    if (brush) return
     if (count < 2) return
     spreadGoal = null
     changeOpening(camera, delta, scene.viewport().width)
@@ -129,7 +141,7 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
     invalidate()
   }
   function toggle() {
-    if (count < 2 || gesture) return
+    if (count < 2 || gesture || brush) return
     focus()
     spreadGoal = (spreadGoal ?? camera.open) > 0 ? 0 : 1
     invalidate()
@@ -139,33 +151,78 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
     travelGoal = clamp(travelGoal - delta / 180, -limit, limit)
     invalidate()
   }
-  function apply(next: ImageDocument, history: ImageDocument[]) {
+  const owned = new Set(doc.layers.map(l => l.image))
+  function collect() {
+    // Keep at least one coherent undo, even for two very large snapshots.
+    const live = new Set<ImageBitmap>()
+    let pixels = 0
+    function include(snapshot: ImageDocument) {
+      for (const {image} of snapshot.layers) {
+        if (live.has(image)) continue
+        live.add(image)
+        pixels += image.width * image.height
+      }
+    }
+    include(doc)
+    for (const history of [future, past]) {
+      for (let i = history.length - 1; i >= 0; i--) {
+        if (pixels >= 72_000_000 && i < history.length - 1) {
+          history.splice(0, i + 1)
+          break
+        }
+        include(history[i])
+      }
+    }
+    for (const image of owned) if (!live.has(image)) {
+      image.close?.()
+      owned.delete(image)
+    }
+  }
+  function apply(next: ImageDocument, history: ImageDocument[], moved?: string) {
     if (next === doc || !scene.apply(next)) return false
+    const previous = doc
     history.push(doc)
     if (history.length > 100) history.shift()
     doc = next
-    onChange(doc)
+    next.layers.forEach(l => owned.add(l.image))
+    count = scene.layers.length
+    if (!scene.layers.some(l => l.id === selected)) selected = null
+    if (count < 2) { spreadGoal = null; camera.open = camera.travel = travelGoal = 0 }
+    else if (previous.layers.length !== next.layers.length) camera.travel = travelGoal = 0
+    if (previous.width !== next.width || previous.height !== next.height) fit()
+    onChange(doc, previous, moved)
     invalidate()
     return true
   }
-  function edit(next: ImageDocument) {
-    if (!apply(next, past)) return false
+  function edit(next: ImageDocument, moved?: string) {
+    if (!apply(next, past, moved)) return false
     future.length = 0
+    collect()
     return true
   }
   function undo(redo = false) {
+    if (gesture || touches.size) return
     const source = redo ? future : past
     const next = source.at(-1)
     if (next && apply(next, redo ? past : future)) source.pop()
+    focus()
+  }
+  function replace(expected: ImageDocument, next: ImageDocument, target?: string, reveal = false) {
+    if (gesture || touches.size || doc !== expected || !edit(next)) return false
+    if (target && scene.layers.some(l => l.id === target)) selected = target
+    if (reveal && count > 1) spreadGoal = 1
+    showPicker(null)
+    focus()
+    return true
   }
   function position(id: string, value: LayerPosition) {
     if (gesture || touches.size || !scene.layers.some(layer => layer.id === id)) return false
-    return edit(setLayerPosition(doc, id, value))
+    return edit(setLayerPosition(doc, id, value), id)
   }
   function commit(from: number, to: number) {
     const { layers } = scene
     if (from === to || !layers[from] || !layers[to]) return
-    edit(reorder(doc, layers[from].id, layers[to].id))
+    edit(reorder(doc, layers[from].id, layers[to].id), layers[from].id)
   }
   function arrange(slot: number) {
     if (gesture || touches.size) return
@@ -183,6 +240,7 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
   // through a pan must never turn it into a document edit.
   function intentFor(e: PointerEvent, start: Point, hint: boolean): Intent {
     if (e.button === 1 || space) return { kind: 'pan' }
+    if (brush) return {kind:'paint',brush}
     // Grips own their modifiers. Shift on the artwork still controls spacing.
     const handle = scene.handleAt(e.target)
     if (handle && selected && !camera.open) {
@@ -206,6 +264,34 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
       }
     }
     return { kind: 'pick', ids, cycle: e.altKey }
+  }
+  function setBrush(next: Brush | null) {
+    if (next?.canvas !== brush?.canvas) {
+      cancel()
+      brush?.canvas.remove()
+      if (next) {
+        selected = null
+        spreadGoal = null
+        camera.open = camera.travel = travelGoal = 0
+        next.canvas.className = 'marks'
+        host.append(next.canvas)
+      }
+    }
+    brush = next
+    invalidate()
+  }
+  function paint(tool: Brush, from: Point, to: Point) {
+    const view = scene.view(camera)
+    const a = unproject(view.plane(0),from), b = unproject(view.plane(0),to)
+    const ctx = tool.canvas.getContext('2d')!
+    ctx.globalCompositeOperation = tool.erase ? 'destination-out' : 'source-over'
+    ctx.lineWidth = tool.radius*2/view.scale
+    ctx.strokeStyle = '#9152ff'
+    ctx.lineCap = 'round'
+    ctx.beginPath()
+    ctx.moveTo(a.x,a.y)
+    ctx.lineTo(b.x+.001,b.y)
+    ctx.stroke()
   }
   function down(e: PointerEvent, hint = false) {
     if (e.button !== 0 && e.button !== 1) return
@@ -245,8 +331,10 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
       g.active = true
     }
     const dx = pointer.x - g.last.x, dy = pointer.y - g.last.y
-    g.last = pointer
     const intent = g.intent
+    if (intent.kind === 'paint') paint(intent.brush,g.last,pointer)
+    g.last = pointer
+    if (intent.kind === 'paint') return
     if (intent.kind === 'reorder') {
       const view = scene.view(camera)
       // Tightly spaced planes still require deliberate travel per slot.
@@ -288,7 +376,8 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
     if (gesture?.id === e.pointerId && e.type === 'pointerup') {
       motion(e)
       const intent = gesture.intent
-      if (preview) edit(preview)
+      if (intent.kind === 'paint' && !gesture.active) paint(intent.brush,gesture.start,gesture.start)
+      if (preview) edit(preview, selected ?? undefined)
       else if (move) commit(move.from, Math.round(move.slot))
       else if (!gesture.active && intent.kind === 'translate') selected = intent.onClick
       else if (!gesture.active && intent.kind === 'pick') {
@@ -301,7 +390,7 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
     if (tapHint) toggle()
   }
   function context(e: MouseEvent) {
-    if (count < 2) return
+    if (brush || count < 2) return
     if (gesture?.active || touches.size > 1) { e.preventDefault(); return }
     const ids = scene.hits(local(e))
     if (!ids.length) return
@@ -371,7 +460,7 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
       else undo(e.shiftKey)
       return
     }
-    if (e.ctrlKey || e.metaKey || e.altKey) return
+    if (e.ctrlKey || e.metaKey || e.altKey || (brush && e.key.startsWith('Arrow'))) return
     if ((gesture || touches.size) && e.key !== 'Escape') return
     const index = scene.layers.findIndex(l => l.id === selected)
     const gripFocused = e.target === scene.grip && index >= 0
@@ -427,10 +516,11 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
   observer.observe(host)
   focus()
   invalidate()
-  return { fit, toggle, select, arrange, position, beginSpread: (e: PointerEvent) => down(e, true), destroy() {
+  return { fit, toggle, select, arrange, position, replace, undo, setBrush, beginSpread: (e: PointerEvent) => down(e, true), destroy() {
     controller.abort()
     observer.disconnect()
     cancelAnimationFrame(frame)
     scene.destroy()
+    owned.forEach(image => image.close?.())
   } }
 }

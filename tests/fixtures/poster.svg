@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="900" viewBox="0 0 720 900">
+  <rect id="paper" width="720" height="900" fill="#ece7df"/>
+  <g transform="translate(40 30)">
+    <circle id="disc" cx="320" cy="480" r="290" fill="#eb5325"/>
+    <path id="hill" d="M30 722 L465 280 L610 722Z" fill="#25252b"/>
+  </g>
+  <text id="headline" x="48" y="146" font-size="118" font-family="Georgia" fill="#24232a">Orbits</text>
+  <text x="54" y="841" font-size="23" font-family="Arial" letter-spacing="3" fill="#222222">FORMS IN MOTION</text>
+</svg>

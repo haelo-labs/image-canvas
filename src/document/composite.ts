@@ -1,6 +1,7 @@
+import { paint } from './shadow.ts'
 import { paintable, type ImageDocument, type Layer, type Rect } from './model.ts'
 
-function surface(width: number, height: number) {
+export function surface(width: number, height: number) {
   const canvas = document.createElement('canvas')
   canvas.width = width
   canvas.height = height
@@ -21,8 +22,7 @@ export function flatten(doc: ImageDocument, target?: HTMLCanvasElement, dirty?: 
   ctx.clearRect(0, 0, doc.width, doc.height)
   for (const layer of doc.layers) {
     if (!paintable(layer)) continue
-    ctx.globalAlpha = layer.opacity
-    ctx.drawImage(layer.image, layer.x, layer.y, layer.width, layer.height)
+    paint(ctx, layer, doc)
   }
   ctx.restore()
   return ctx.canvas
@@ -48,7 +48,7 @@ export function shiftedTexture(current: Texture, layer: Layer, doc: ImageDocumen
   }
 }
 
-function alphaBounds(pixels: Uint8ClampedArray, w: number, h: number): Rect | null {
+export function alphaBounds(pixels: Uint8ClampedArray, w: number, h: number): Rect | null {
   let left = w, right = -1, top = h, bottom = -1
   for (let j = 0; j < h; j++) {
     for (let i = 0; i < w; i++) {

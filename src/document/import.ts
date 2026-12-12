@@ -1,5 +1,8 @@
 import { strFromU8, unzipSync } from 'fflate'
-import { parseManifest, checkSize, MAX_LAYERS } from './manifest.ts'
+import { decode, rememberPNG } from './raster.ts'
+import { openPhoto, type OriginalPhoto } from './photo.ts'
+import { openSVG, safeSource } from './svg.ts'
+import { parseManifest, MAX_LAYERS } from './manifest.ts'
 import type { ImageDocument, Layer } from './model.ts'
 
 const MB = 1024 * 1024
@@ -10,9 +13,9 @@ export function readArchive(bytes: Uint8Array) {
   const names = new Set<string>()
   const entries = unzipSync(bytes, {
     filter(entry) {
-      if (entry.name.startsWith('__MACOSX/') || !/(^|\/)manifest\.json$|\.(png|webp)$/i.test(entry.name)) return false
+      if (entry.name.startsWith('__MACOSX/') || !/(^|\/)manifest\.json$|\.(png|webp|svg)$/i.test(entry.name)) return false
       total += entry.originalSize
-      if (names.size > MAX_LAYERS || names.has(entry.name) || total > 128 * MB ||
+      if (names.size > 2 * MAX_LAYERS || names.has(entry.name) || total > 128 * MB ||
         (entry.name.endsWith('.json') && entry.originalSize > 128 * 1024)) {
         throw new Error('The archive is too large or contains duplicate entries.')
       }
@@ -29,25 +32,10 @@ export function readArchive(bytes: Uint8Array) {
     layers: manifest.layers.map(layer => {
       const file = entries[base + layer.image]
       if (!file) throw new Error(`Missing layer file “${layer.image}”.`)
-      return { ...layer, image: file }
+      const vector = entries[base + layer.image + '.svg']
+      if (layer.svg && !vector) throw new Error('Missing SVG source.')
+      return { ...layer, image: file, ...layer.svg && {svg: strFromU8(vector)} }
     }),
-  }
-}
-
-async function decode(blob: Blob, layered = false) {
-  const bytes = new Uint8Array(await blob.slice(0, 12).arrayBuffer())
-  const header = String.fromCharCode(...bytes)
-  if (!(header.startsWith('\x89PNG\r\n\x1a\n') || (header.startsWith('RIFF') && header.endsWith('WEBP')) ||
-    (!layered && header.startsWith('\xff\xd8\xff')))) {
-    throw new Error(layered ? 'Layers must be PNG or WebP images.' : 'Choose a PNG, JPEG, WebP or layered ZIP.')
-  }
-  const image = await createImageBitmap(blob)
-  try {
-    checkSize(image.width, image.height)
-    return image
-  } catch (error) {
-    image.close()
-    throw error
   }
 }
 
@@ -55,23 +43,33 @@ export function dispose(doc: ImageDocument) {
   doc.layers.forEach(layer => layer.image.close())
 }
 
-export async function importFile(file: File): Promise<ImageDocument> {
-  if (file.size > 100 * MB) throw new Error('Choose a file under 100 MB.')
+export type ImportedDocument = ImageDocument & { original?: OriginalPhoto }
+
+export async function importFile(file: File, photoEdge?: number): Promise<ImportedDocument> {
+  if (/\.svg$/i.test(file.name) || file.type === 'image/svg+xml') {
+    if (file.size > 100 * MB) throw new Error('Choose an SVG under 100 MB.')
+    return openSVG(await file.text(),file.name.replace(/\.svg$/i,''))
+  }
   if (!/\.zip$/i.test(file.name) && file.type !== 'application/zip') {
-    const image = await decode(file)
+    const { image, original } = await openPhoto(file, photoEdge)
     const { width, height } = image
     const name = file.name.replace(/\.[^.]+$/, '')
-    return { name, width, height, layers: [
+    return { name, width, height, original, layers: [
       { id: 'image', image, name, width, height, x: 0, y: 0, opacity: 1, visible: true },
     ] }
   }
+  if (file.size > 100 * MB) throw new Error('Choose a ZIP under 100 MB.')
   const archive = readArchive(new Uint8Array(await file.arrayBuffer()))
   const layers: Layer[] = []
   try {
     for (const layer of archive.layers) {
-      const image = await decode(new Blob([layer.image as Uint8Array<ArrayBuffer>]), true)
+      const blob = new Blob([layer.image as Uint8Array<ArrayBuffer>], {type:'image/png'})
+      const image = await decode(blob, true)
+      if (layer.generated && layer.image[0]===137) rememberPNG(image,blob)
       layers.push({ ...layer, image })
-      if (image.width !== layer.width || image.height !== layer.height) {
+      if (layer.svg) layers[layers.length-1].svg = safeSource(layer.svg,image.width,image.height)
+      const metadata = layer as Layer<Uint8Array> & {sourceWidth?:number;sourceHeight?:number}
+      if (image.width !== (metadata.sourceWidth ?? layer.width) || image.height !== (metadata.sourceHeight ?? layer.height)) {
         throw new Error(`Image size doesn’t match the manifest for “${layer.name}”.`)
       }
     }

@@ -1,11 +1,18 @@
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from 'react'
-import { Layers, LoaderCircle, Scan, X } from 'lucide-react'
-import { dispose, importFile } from './document/import.ts'
+import { Layers, LoaderCircle, Scan, X, Undo2, Redo2, Check, Sparkles } from 'lucide-react'
+import { dispose, importFile, type ImportedDocument } from './document/import.ts'
 import type { ImageDocument } from './document/model.ts'
 import { createRenderer, prepare } from './canvas/renderer.ts'
 import { bindCanvas, type Picker, type ViewInfo } from './canvas/interactions.ts'
 import { DropSymbol } from './ui/DropSymbol.tsx'
-import { Prompt } from './ui/Prompt.tsx'
+import { configured, upscale } from './ai/client.ts'
+import { discard, makeEdit, type Change, type Options } from './ai/edit.ts'
+import { meaningful, remove } from './ai/intent.ts'
+import { flatten, surface } from './document/composite.ts'
+import { download, exportFile } from './document/export.ts'
+import { changeText } from './document/svg.ts'
+import { Export } from './ui/Export.tsx'
+import { Prompt, type Mark } from './ui/Prompt.tsx'
 import { Help } from './ui/Help.tsx'
 import { LayerPicker } from './ui/LayerPicker.tsx'
 import { LayerOrder } from './ui/LayerOrder.tsx'
@@ -14,30 +21,75 @@ import logo from './assets/mark.svg'
 import thumb from './assets/last-light.webp'
 import sampleZip from './assets/last-light.zip?url'
 
-const accept = '.png,.jpg,.jpeg,.webp,.zip'
-type Session = { document: ImageDocument; assets: ReturnType<typeof prepare> }
+const accept = 'image/*,.heic,.heif,.avif,.jxl,.tif,.tiff,.svg,.zip'
+type Session = {
+  document: ImageDocument
+  original?: ImportedDocument['original']
+  generation: string
+  generated: boolean
+  reveal: boolean
+  assets?: ReturnType<typeof prepare>
+}
 
 function Hint({ info, editor }: { info: ViewInfo; editor: ReturnType<typeof bindCanvas> | null }) {
-  if (info.dimensions) return <><strong>{info.selection}</strong><b>·</b><span>{info.dimensions}</span></>
-  if (info.count === 1) return <span>Single layer <b>·</b> {info.selection ? 'Drag handles to resize' : 'Drag to pan'} <b>·</b> Pinch to zoom</span>
-  return <>
-    {info.selection && <>
-      <strong>{info.selection}</strong>
-      {info.moving ? <b>{info.slot + 1} / {info.count}</b> :
-        <LayerOrder slot={info.slot} count={info.count} arrange={slot => editor?.arrange(slot)}/>}
-      <b>·</b>
-    </>}
-    {info.moving ? 'Release to place' :
-      <button className="spread" aria-label={info.expanded ? 'Collapse layers' : 'Expand layers'}
-        title="Click to toggle or drag left or right to adjust separation"
-        onPointerDown={e => editor?.beginSpread(e.nativeEvent)}
-        onClick={e => { if (e.detail === 0) editor?.toggle() }}>
-        <Layers size={15}/>{info.expanded ? 'Collapse layers' : `Expand ${info.count} layers`}
-      </button>}
-    {!info.moving && <span className="tip">{info.hasGrip ? 'Drag the grip to reorder'
-      : info.expanded ? 'Alt + scroll to explore'
-      : info.selection ? 'Drag to move · Space + drag to pan' : 'Shift + drag horizontally'}</span>}
-  </>
+  if (info.dimensions)
+    return (
+      <>
+        <strong>{info.selection}</strong>
+        <b>·</b>
+        <span>{info.dimensions}</span>
+      </>
+    )
+  if (info.count === 1)
+    return (
+      <span>
+        Single layer <b>·</b> {info.selection ? 'Drag handles to resize' : 'Drag to pan'} <b>·</b> Pinch to zoom
+      </span>
+    )
+  return (
+    <>
+      {info.selection && (
+        <>
+          <strong>{info.selection}</strong>
+          {info.moving ? (
+            <b>
+              {info.slot + 1} / {info.count}
+            </b>
+          ) : (
+            <LayerOrder slot={info.slot} count={info.count} arrange={(slot) => editor?.arrange(slot)} />
+          )}
+          <b>·</b>
+        </>
+      )}
+      {info.moving ? (
+        'Release to place'
+      ) : (
+        <button
+          className="spread"
+          aria-label={info.expanded ? 'Collapse layers' : 'Expand layers'}
+          title="Click to toggle or drag left or right to adjust separation"
+          onPointerDown={(e) => editor?.beginSpread(e.nativeEvent)}
+          onClick={(e) => {
+            if (e.detail === 0) editor?.toggle()
+          }}
+        >
+          <Layers size={15} />
+          {info.expanded ? 'Collapse layers' : `Expand ${info.count} layers`}
+        </button>
+      )}
+      {!info.moving && (
+        <span className="tip">
+          {info.hasGrip
+            ? 'Drag the grip to reorder'
+            : info.expanded
+              ? 'Alt + scroll to explore'
+              : info.selection
+                ? 'Drag to move · Space + drag to pan'
+                : 'Shift + drag horizontally'}
+        </span>
+      )}
+    </>
+  )
 }
 
 export default function App() {
@@ -51,34 +103,256 @@ export default function App() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const depth = useRef(0)
-  const open = () => { if (!busy) inputRef.current?.click() }
+  const [ready, setReady] = useState(false)
+  const [auto, setAuto] = useState(false)
+  const [progress, setProgress] = useState('')
+  const [done, setDone] = useState('')
+  const [before, setBefore] = useState(false)
+  const [mark, setMark] = useState<Mark>()
+  const [brush, setBrush] = useState({ radius: 18, erase: false })
+  const [blank, setBlank] = useState(false)
+  const [workspace, setWorkspace] = useState(0)
+  const [, refresh] = useState(0)
+  const active = useRef<AbortController | null>(null)
+  const retry = useRef<(() => void) | null>(null)
+  const change = useRef<(d: ImageDocument, old: ImageDocument, id?: string) => void>(() => {})
+  const sessionDoc = blank ? undefined : session?.document
+  const layer = sessionDoc?.layers.find((l) => l.id === info?.id)
+  const open = () => {
+    if (!busy) inputRef.current?.click()
+  }
+
+  function cancel() {
+    active.current?.abort()
+    active.current = null
+    retry.current = null
+    setProgress('')
+    setDone('')
+    setBefore(false)
+    setError('')
+  }
+
+  useEffect(() => {
+    void configured().then(setReady)
+    return () => active.current?.abort()
+  }, [])
 
   useLayoutEffect(() => {
     if (!session) return
     const host = hostRef.current!
-    const renderer = createRenderer(host, session.document, session.assets)
-    const editor = bindCanvas(host, renderer, session.document, next => {
-      session.document = next
-    }, setInfo, setPicker)
+    const renderer = createRenderer(host, session.document, session.assets!)
+    session.assets = undefined
+    const editor = bindCanvas(
+      host,
+      renderer,
+      session.document,
+      (next, old, id) => {
+        session.document = next
+        change.current(next, old, id)
+      },
+      setInfo,
+      setPicker,
+    )
+    if (session.reveal) editor.toggle()
     controller.current = editor
     return () => {
       editor.destroy()
       controller.current = null
-      dispose(session.document)
     }
   }, [session])
 
+  useLayoutEffect(() => {
+    controller.current?.setBrush(mark ? { ...brush, canvas: mark.canvas } : null)
+  }, [mark, brush, session])
+
+  function markArea(kind?: Mark['kind']) {
+    cancel()
+    if (!kind || !sessionDoc) return setMark(undefined)
+    setBrush({ radius: kind === 'isolate' ? 8 : 18, erase: false })
+    setMark({ kind, canvas: surface(sessionDoc.width, sessionDoc.height).canvas })
+  }
+  function history(redo = false) {
+    if (!session) return
+    if (blank && redo) {
+      cancel()
+      setBlank(false)
+      controller.current?.fit()
+    } else if (session.generated && !info?.canUndo && !redo && !blank) {
+      cancel()
+      setMark(undefined)
+      setBlank(true)
+    } else if (!blank) controller.current?.undo(redo)
+  }
+
   useEffect(() => {
-    if (!error) return
-    const timer = window.setTimeout(() => setError(''), 5500)
+    function key(e: KeyboardEvent) {
+      if (e.key === 'Escape' && mark) {
+        markArea()
+        return
+      }
+      if (
+        !session ||
+        !(e.metaKey || e.ctrlKey) ||
+        e.altKey ||
+        e.key.toLowerCase() !== 'z' ||
+        (e.target as HTMLElement)?.matches('input,textarea,select') ||
+        info?.moving
+      )
+        return
+      if (
+        !blank &&
+        !(session.generated && !info?.canUndo && !e.shiftKey) &&
+        hostRef.current?.contains(e.target as Node)
+      )
+        return
+      e.preventDefault()
+      e.stopPropagation()
+      history(e.shiftKey)
+    }
+    window.addEventListener('keydown', key, true)
+    return () => window.removeEventListener('keydown', key, true)
+  })
+  useEffect(() => {
+    if (!done) return
+    const timer = setTimeout(() => setDone(''), 7500)
     return () => clearTimeout(timer)
-  }, [error])
+  }, [done])
+
+  function showDocument({ original, ...document }: ImportedDocument, generated = false, reveal = false) {
+    const assets = prepare(document)
+    setInfo(null)
+    setPicker(null)
+    setBlank(false)
+    setMark(undefined)
+    setAuto(false)
+    setSession({ document, original, assets, generated, reveal, generation: crypto.randomUUID() })
+    if (original && (original.width !== document.width || original.height !== document.height))
+      setDone(`Opened a ${document.width} × ${document.height} working copy. Original available in Export.`)
+  }
+
+  // The job owns all new bitmaps until the editor accepts the exact base
+  // snapshot. An undo, replacement or second edit revokes this lease.
+  async function run(
+    work: (signal: AbortSignal, status: (s: string) => void) => Promise<Change | void>,
+    base = sessionDoc,
+  ) {
+    if (busy) return false
+    cancel()
+    const token = new AbortController()
+    active.current = token
+    const current = () => active.current === token && !token.signal.aborted
+    const status = (s: string) => {
+      if (current()) setProgress(s)
+    }
+    status('Preparing image…')
+    let result: Change | void = undefined
+    try {
+      result = await work(token.signal, status)
+      if (!current()) return false
+      if (result) {
+        active.current = null
+        if (!base) showDocument(result.doc, true, result.reveal)
+        else if (!controller.current?.replace(base, result.doc, result.target, result.reveal))
+          throw new Error('The canvas changed. Finish your edit and try again.')
+        setDone(result.label)
+        setMark(undefined)
+        result = undefined
+      } else setDone('Export ready')
+      return true
+    } catch (e) {
+      if (token.signal.aborted) return false
+      setError(
+        e instanceof Error && !(e instanceof DOMException)
+          ? e.message
+          : 'Couldn’t process this image. Try a different size.',
+      )
+      if (ready)
+        retry.current = () => {
+          void run(work, base)
+        }
+      return false
+    } finally {
+      if (result) discard(result.doc, base)
+      if (active.current === token || !active.current) {
+        active.current = null
+        setProgress('')
+      }
+    }
+  }
+  function submit(options: Options) {
+    return run((signal, status) => makeEdit({ doc: sessionDoc, layer, options, configured: ready, signal, status }))
+  }
+  useLayoutEffect(() => {
+    change.current = (next, old, id) => {
+      cancel()
+      setMark(undefined)
+      refresh((n) => n + 1)
+      if (id && auto && ready && meaningful(old, next, id)) {
+        const subject = next.layers.find((l) => l.id === id)
+        const options: Options = {
+          prompt: 'Integrate the moved subject into its new placement.',
+          mode: 'edit',
+          size: '1K',
+          references: [],
+          strict: false,
+        }
+        void run(async (signal, status) => {
+          status('Waiting to refine placement…')
+          await new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(resolve, 950)
+            signal.addEventListener(
+              'abort',
+              () => {
+                clearTimeout(timer)
+                reject(signal.reason)
+              },
+              { once: true },
+            )
+          })
+          return makeEdit({ doc: next, layer: subject, previous: old, options, configured: ready, signal, status })
+        }, next)
+      }
+    }
+  })
+
+  function compare() {
+    // Move the existing history cursor, keeping both original and revised
+    // documents fully interactive. A further edit ends the comparison.
+    history(before)
+    setBefore(!before)
+    setDone(before ? 'After edit' : 'Before edit')
+  }
+
+  function save(format: string) {
+    if (!sessionDoc) return
+    void run(async (signal, status) => {
+      if (format === '2K' || format === '4K' || format === '8K') {
+        const blob = await upscale(flatten(sessionDoc), format, signal, status)
+        signal.throwIfAborted()
+        download(blob, sessionDoc.name + '-' + format + (blob.type === 'image/jpeg' ? '.jpg' : '.png'))
+      } else {
+        status('Preparing export…')
+        await exportFile(sessionDoc, format, layer, signal)
+      }
+    })
+  }
+  function close() {
+    cancel()
+    setAuto(false)
+    setMark(undefined)
+    setBlank(false)
+    setWorkspace((value) => value + 1)
+    setSession(null)
+    setInfo(null)
+    setPicker(null)
+  }
 
   async function load(file?: File) {
     if (busy) return
+    cancel()
     setBusy(true)
     setError('')
-    let doc: ImageDocument | undefined
+    let doc: ImportedDocument | undefined
     try {
       if (!file) {
         const response = await fetch(sampleZip)
@@ -86,15 +360,27 @@ export default function App() {
         file = new File([await response.blob()], 'last-light.zip', { type: 'application/zip' })
       }
       doc = await importFile(file)
-      const assets = prepare(doc)
-      setInfo(null)
-      setPicker(null)
-      setSession({ document: doc, assets })
+      try {
+        showDocument(doc)
+      } catch (error) {
+        // A browser can decode a bitmap larger than its canvas allocator can render.
+        // Retry only standalone photos, leaving archive and SVG dimensions intact.
+        if (!doc.original || Math.max(doc.width, doc.height) <= 3072) throw error
+        dispose(doc)
+        doc = undefined
+        doc = await importFile(file, 3072)
+        showDocument(doc)
+      }
     } catch (e) {
       if (doc) dispose(doc)
-      setError(e instanceof Error && !(e instanceof DOMException) && !('code' in e)
-        ? e.message : 'Couldn’t open this file. Check the image or ZIP and try again.')
-    } finally { setBusy(false) }
+      setError(
+        e instanceof Error && !(e instanceof DOMException) && !('code' in e)
+          ? e.message
+          : 'Couldn’t open this file. Check the image or ZIP and try again.',
+      )
+    } finally {
+      setBusy(false)
+    }
   }
 
   function enter(e: DragEvent) {
@@ -115,55 +401,214 @@ export default function App() {
   }
 
   return (
-    <main className={`app${dragging ? ' dragging' : ''}${session ? ' editing' : ''}${info?.overlay ? ' zoomed' : ''}`}
-      onDragEnter={enter} onDragOver={e => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' }}
-      onDragLeave={() => { if ((depth.current = Math.max(0, depth.current - 1)) === 0) setDragging(false) }}
-      onDrop={drop}>
-      <input hidden ref={inputRef} type="file" accept={accept} onChange={e => {
-        const file = e.target.files?.[0]
-        if (file) void load(file)
-        e.target.value = ''
-      }} />
+    <main
+      className={`app${dragging ? ' dragging' : ''}${sessionDoc ? ' editing' : ''}${info?.overlay ? ' zoomed' : ''}`}
+      onDragEnter={enter}
+      onDragOver={(e) => {
+        e.preventDefault()
+        e.dataTransfer.dropEffect = 'copy'
+      }}
+      onDragLeave={() => {
+        if ((depth.current = Math.max(0, depth.current - 1)) === 0) setDragging(false)
+      }}
+      onDrop={drop}
+    >
+      <input
+        hidden
+        ref={inputRef}
+        type="file"
+        accept={accept}
+        onChange={(e) => {
+          const file = e.target.files?.[0]
+          if (file) void load(file)
+          e.target.value = ''
+        }}
+      />
       <header>
         <div className="brand">
-          <img width="26" height="26" alt="" src={logo}/>
-          {session ? <span className="file-name">{session.document.name}</span> : <span>Image Canvas</span>}
+          <img width="26" height="26" alt="" src={logo} />
+          {sessionDoc ? <span className="file-name">{sessionDoc.name}</span> : <span>Image Canvas</span>}
         </div>
         <div className="actions">
-          {session ? <>
-            <button type="button" className="fit" title="Fit view (0)" aria-label="Fit view" onClick={() => controller.current?.fit()}>
-              <Scan size={16}/>{info?.zoom ?? 100}%
-            </button>
-            <Help />
-            <button className="icon" title="Close image" aria-label="Close image" onClick={() => { setSession(null); setInfo(null) }}>
-              <X size={20}/>
-            </button>
-          </> : <>
-            <button className="sample" onClick={() => load()} disabled={busy}>
-              <img src={thumb} alt="" />Try sample
-            </button>
-            <Help />
-          </>}
+          {sessionDoc ? (
+            <>
+              {(info?.canUndo || session?.generated) && (
+                <button
+                  className="icon history"
+                  aria-label="Undo"
+                  title="Undo · Compare before"
+                  onClick={() => history()}
+                >
+                  <Undo2 size={17} />
+                </button>
+              )}
+              {info?.canRedo && (
+                <button
+                  className="icon history"
+                  aria-label="Redo"
+                  title="Redo · Compare after"
+                  onClick={() => history(true)}
+                >
+                  <Redo2 size={17} />
+                </button>
+              )}
+              <button
+                type="button"
+                className="fit"
+                title="Fit view (0)"
+                aria-label="Fit view"
+                onClick={() => controller.current?.fit()}
+              >
+                <Scan size={16} />
+                {info?.zoom ?? 100}%
+              </button>
+              <Export doc={sessionDoc} original={session?.original} layer={layer} run={save} ready={ready} />
+              <Help />
+              <button className="icon" title="Close image" aria-label="Close image" onClick={close}>
+                <X size={20} />
+              </button>
+            </>
+          ) : (
+            <>
+              {blank && (
+                <button className="icon" aria-label="Redo generation" onClick={() => history(true)}>
+                  <Redo2 size={17} />
+                </button>
+              )}
+              <button className="sample" onClick={() => load()} disabled={busy}>
+                <img src={thumb} alt="" />
+                Try sample
+              </button>
+              <Help />
+            </>
+          )}
         </div>
       </header>
 
-      {session ? <div ref={hostRef} className="workspace" tabIndex={0} role="application" aria-label="Spatial image canvas" /> :
+      {session && (
+        <div
+          hidden={blank}
+          onPointerDownCapture={() => {
+            if (mark && active.current) cancel()
+          }}
+          ref={hostRef}
+          className="workspace"
+          tabIndex={0}
+          role="application"
+          aria-label="Spatial image canvas"
+        />
+      )}
+      {!sessionDoc && (
         <button type="button" className="empty" onClick={open} aria-label="Browse for an image or layered ZIP">
           <span className="atmosphere" aria-hidden="true" />
           <span className="invitation">
             <DropSymbol />
             <span className="headline">{dragging ? 'Release to open' : 'Drop your image or generate'}</span>
-            <span className="formats">PNG, JPG, WebP or layered ZIP</span>
+            <span className="formats">Photos, graphics, SVG or layered ZIP</span>
           </span>
-        </button>}
+        </button>
+      )}
       {dragging && session && <div className="drop-overlay">Release to open</div>}
-      {busy && <div className="loading" role="status"><LoaderCircle size={20}/> Opening image…</div>}
+      {busy && (
+        <div className="loading" role="status">
+          <LoaderCircle size={20} /> Opening image…
+        </div>
+      )}
       <div className="dock">
-        {error ? <div className="error" role="alert">{error}<button className="icon" aria-label="Dismiss error" onClick={() => setError('')}><X size={15}/></button></div>
-        : info && <div className="hint" aria-live="polite"><Hint info={info} editor={controller.current}/></div>}
-        <Prompt open={open}/>
+        {error && (
+          <div className="error" role="alert">
+            {error}
+            {retry.current && <button onClick={() => retry.current?.()}>Retry</button>}
+            <button
+              className="icon"
+              aria-label="Dismiss error"
+              onClick={() => {
+                retry.current = null
+                setError('')
+              }}
+            >
+              <X size={15} />
+            </button>
+          </div>
+        )}
+        {progress && (
+          <div className="notice working" role="status">
+            <Sparkles size={15} />
+            {progress}
+            <button onClick={cancel}>Cancel</button>
+          </div>
+        )}
+        {done && !progress && !error && (
+          <div className="notice" role="status">
+            <Check size={15} />
+            {done}
+            {done !== 'Export ready' && (before || info?.canUndo || session?.generated) && (
+              <>
+                {(before || info?.canUndo) && (
+                  <button onClick={compare}>{before ? 'Show after' : 'Compare'}</button>
+                )}
+                {!before && <button onClick={() => history()}>{info?.canUndo ? 'Revert' : 'Undo'}</button>}
+              </>
+            )}
+            <button aria-label="Dismiss" onClick={() => setDone('')}>
+              <X size={14} />
+            </button>
+          </div>
+        )}
+        {info && sessionDoc && !mark && (
+          <div className="hint" aria-live="polite">
+            <Hint info={info} editor={controller.current} />
+          </div>
+        )}
+        <Prompt
+          key={session && !session.generated ? session.generation : workspace}
+          open={open}
+          doc={sessionDoc}
+          layer={mark ? undefined : layer}
+          ready={ready}
+          submit={submit}
+          auto={auto}
+          toggle={(value) => {
+            if (!value) cancel()
+            setAuto(value)
+          }}
+          selectScene={() => controller.current?.select(null)}
+          mark={mark}
+          markArea={markArea}
+          brush={brush}
+          setBrush={setBrush}
+          pending={!!progress}
+          cancel={cancel}
+          error={(message) => {
+            cancel()
+            setError(message)
+          }}
+          editText={(l, values) => {
+            if (sessionDoc)
+              void run(async () => {
+                const updated = await changeText(l, values)
+                return {
+                  doc: { ...sessionDoc, layers: sessionDoc.layers.map((item) => (item === l ? updated : item)) },
+                  label: 'Text updated',
+                  target: l.id,
+                }
+              })
+          }}
+          shadow={(shadow) => {
+            if (sessionDoc && layer)
+              void run(async () => ({
+                doc: { ...sessionDoc, layers: sessionDoc.layers.map((l) => (l === layer ? { ...l, shadow } : l)) },
+                label: shadow ? 'Dynamic shadow applied' : 'Shadow removed',
+                target: layer.id,
+              }))
+          }}
+          remove={() => {
+            if (sessionDoc && layer)
+              void run(async () => ({ doc: remove(sessionDoc, layer), label: 'Layer removed' }))
+          }}
+        />
       </div>
-      {picker && <LayerPicker picker={picker} choose={id => controller.current?.select(id)} />}
+      {picker && <LayerPicker picker={picker} choose={(id) => controller.current?.select(id)} />}
     </main>
   )
 }

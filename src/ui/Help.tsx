@@ -13,7 +13,7 @@ export function Help() {
       <div className="sheet">
         <button className="icon dismiss" aria-label="Close controls" onClick={() => ref.current?.close()}><X size={18}/></button>
         <h2 id="help-title">Canvas controls</h2>
-        <p>Open a layered ZIP or try the sample to explore depth. PNG, JPEG and WebP files open as a single layer.</p>
+        <p>Photos open as a single layer. Large photos use a local working copy. Export → Original saves the untouched file while the document is open.</p>
         <dl>
           <div><dt>Pan</dt><dd>Scroll, drag the background or Space + drag</dd></div>
           <div><dt>Zoom</dt><dd>Pinch or Ctrl / ⌘ + wheel</dd></div>
@@ -29,7 +29,9 @@ export function Help() {
         </dl>
         <p>Click the layers label above the prompt to expand or collapse. Drag the label for precise spacing.</p>
         <p>Use ← and → for spacing, ↑ and ↓ to select, and Shift + ↑ or ↓ to reorder. Esc cancels a drag or clears selection.</p>
-        <p>Edits last until you replace or close the image. Generation is coming soon.</p>
+        <p>Use + to attach references without replacing your work. Click the composer target to mark a region, point to an object or edit selected SVG text.</p>
+        <p>Creation settings include layered output and optional automatic refinement. Paid AI requests send your prompt, relevant images and recent edit context to Google. Cancel stops waiting but a request may still be billed.</p>
+        <p>Undo to compare the previous version and redo to restore. Export a layered ZIP before closing or replacing the document.</p>
       </div>
     </dialog>
   </>

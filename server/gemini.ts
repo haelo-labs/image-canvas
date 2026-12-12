@@ -1,0 +1,249 @@
+import { request } from 'node:https'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import {
+  imageModel,
+  planner,
+  planSchema,
+  ratios,
+  tasks,
+  type Asset,
+  type Photo,
+  type RequestData,
+  type Result,
+} from '../src/ai/protocol.ts'
+
+const MiB = 1024 * 1024
+const badInput = 'Check the request, images and resolution.'
+class Failure extends Error {
+  status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+function validImage(image: Photo) {
+  return (
+    image &&
+    ['image/png', 'image/jpeg', 'image/webp'].includes(image.mimeType) &&
+    typeof image.data === 'string' &&
+    image.data.length > 0 &&
+    !/[^a-zA-Z0-9+/=]/.test(image.data)
+  )
+}
+
+// Build a fresh request. The client cannot supply a model, endpoint, remote URI, tool or arbitrary configuration.
+export function payload(input: RequestData) {
+  const { task, images, prompt, size = '1K', ratio } = input ?? {}
+  const upscale = task === 'upscale'
+  const mask = task === 'mask'
+  if (
+    !tasks.includes(task) ||
+    !Array.isArray(images) ||
+    images.length > 14 ||
+    !images.every(validImage) ||
+    typeof prompt !== 'string' ||
+    prompt.length > 32000 ||
+    (!upscale && !prompt.trim()) ||
+    (ratio !== undefined && !ratios.includes(ratio)) ||
+    !['1K', '2K', '4K', '8K'].includes(size) ||
+    (size === '8K' && !upscale) ||
+    (upscale && (images.length !== 1 || prompt || ratio || size === '1K')) ||
+    (mask && (images.length < 2 || images[1].mimeType !== 'image/png' || ratio)) ||
+    (['mask', 'layers', 'svg'].includes(task) && size === '4K')
+  )
+    throw new Failure(400, badInput)
+
+  const parts: object[] = images.map(({ mimeType, data }, i) => ({
+    inlineData: { mimeType, data },
+    ...(mask && i < 2 && { imageMetadata: { referenceType: i ? 'MASK' : 'BASE_IMAGE' } }),
+  }))
+  if (!upscale) parts.push({ text: prompt })
+  const generationConfig =
+    task === 'plan'
+      ? {
+          thinkingConfig: { thinkingLevel: 'LOW' },
+          responseMimeType: 'application/json',
+          responseJsonSchema: planSchema,
+        }
+      : {
+          responseModalities: upscale ? ['IMAGE'] : ['TEXT', 'IMAGE'],
+          ...(!upscale && {
+            thinkingConfig: {
+              thinkingLevel: task === 'layers' || task === 'svg' ? 'HIGH' : 'MEDIUM',
+              includeThoughts: false,
+            },
+          }),
+          imageConfig: {
+            ...(!mask && { imageSize: size }),
+            ...(ratio && { aspectRatio: ratio }),
+            ...(upscale && { task: 'UPSCALE' }),
+            ...(task === 'svg' && { task: 'SVG_LAYERING' }),
+            ...(task === 'transparent' && { background: 'TRANSPARENT' }),
+            // Developer API uses the default encoder (JPEG or PNG for opaque
+            // plates, PNG for transparency). Cloud's imageOutputOptions isn't
+            // a field of the Developer API ImageConfig.
+          },
+        }
+  return { contents: [{ role: 'user', parts }], generationConfig }
+}
+
+interface Reply {
+  promptFeedback?: { blockReason?: string }
+  candidates?: {
+    finishReason?: string
+    content?: { parts?: { thought?: boolean; text?: string; inlineData?: Asset }[] }
+  }[]
+}
+export function normalize(data: Reply, task: RequestData['task']): Result {
+  const c = data?.candidates?.[0]
+  const reason = c?.finishReason ?? ''
+  if (data?.promptFeedback?.blockReason || /SAFETY|PROHIBITED|RECITATION|BLOCKLIST|SPII|IMAGE_OTHER/.test(reason))
+    throw new Failure(422, 'Google declined this request. Try a different image or instruction.')
+  if (reason !== 'STOP' || !Array.isArray(c?.content?.parts))
+    throw new Failure(502, 'Google returned an incomplete result. Try a smaller request.')
+  const assets: Asset[] = []
+  let text = ''
+  for (const part of c.content.parts) {
+    if (part.thought) continue
+    if (typeof part.text === 'string') text += part.text
+    if (!part.inlineData) continue
+    const { mimeType, data } = part.inlineData
+    if (
+      !['image/png', 'image/jpeg', 'image/svg+xml'].includes(mimeType) ||
+      typeof data !== 'string' ||
+      !data.length
+    )
+      throw new Failure(502, 'Unexpected image format from Google.')
+    if ((task === 'svg') === (mimeType === 'image/svg+xml')) assets.push({ mimeType, data })
+  }
+  if (task === 'svg' && !assets.length)
+    throw new Failure(422, 'No editable SVG was returned. Try a simpler layout with live text.')
+  if (task === 'layers' && assets.length < 2)
+    throw new Failure(422, 'Separate background and foreground images were missing. Try naming the objects.')
+  if (task === 'plan' ? !text.trim() : task === 'layers' ? assets.length > 48 : assets.length !== 1)
+    throw new Failure(502, 'Unexpected number of outputs. Try a single composition.')
+  return { assets, text: text.slice(0, 16000) }
+}
+
+export function googleFailure(status: number) {
+  const messages: Record<number, string> = {
+    400: 'Google rejected the input. Check your API key, dimensions and image formats.',
+    401: 'Google rejected the key. Check GEMINI_API_KEY and restart the server.',
+    403: 'Access denied. Check the key, project billing and model access.',
+    404: 'The requested Gemini model is unavailable for this project.',
+    429: 'Gemini quota reached. Check billing or wait before retrying.',
+  }
+  return new Failure(status, messages[status] ?? 'Gemini is unavailable. Try again later.')
+}
+
+async function read(stream: IncomingMessage, limit: number) {
+  let total = 0
+  const chunks: Buffer[] = []
+  for await (const chunk of stream) {
+    total += chunk.length
+    if (total > limit) throw new Failure(413, 'Image data is too large. Reduce resolution or references.')
+    chunks.push(chunk)
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString())
+  } catch {
+    throw new Failure(400, 'Could not read the request or model response.')
+  }
+}
+
+function generate(input: RequestData, key: string, signal: AbortSignal) {
+  const body = JSON.stringify(payload(input))
+  if (Buffer.byteLength(body) > 20_000_000)
+    throw new Failure(413, 'Gemini inline inputs exceed 20 MB. Use smaller images or fewer references.')
+  const model = input.task === 'plan' ? planner : imageModel
+  return new Promise<Result>((resolve, reject) => {
+    const req = request(
+      {
+        hostname: 'generativelanguage.googleapis.com',
+        path: '/v1beta/models/' + model + ':generateContent',
+        method: 'POST',
+        headers: {
+          'x-goog-api-key': key,
+          'content-type': 'application/json',
+          'content-length': Buffer.byteLength(body),
+        },
+        signal,
+      },
+      (response) => {
+        if (response.statusCode !== 200) {
+          response.destroy()
+          return reject(googleFailure(response.statusCode || 502))
+        }
+        const limit = input.task === 'upscale' ? 230 : 94
+        read(response, limit * MiB)
+          .then((data) => normalize(data, input.task))
+          .then(resolve, reject)
+      },
+    )
+    req.on('error', reject)
+    req.end(body)
+  })
+}
+
+export function localOrigin(req: Pick<IncomingMessage, 'headers' | 'socket'>) {
+  const { host, origin } = req.headers
+  return (
+    !!host &&
+    /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(host) &&
+    ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '') &&
+    origin === 'http://' + host
+  )
+}
+
+export function api(key?: string) {
+  let running = false
+  return async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
+    if (req.url !== '/api/canvas') return next()
+    res.setHeader('Cache-Control', 'no-store')
+    res.setHeader('Content-Type', 'application/json')
+    const abort = new AbortController()
+    res.on('close', () => abort.abort())
+    const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(600_000)])
+    let acquired = false
+    try {
+      if (req.method !== 'POST' || !localOrigin(req) || req.headers['content-type'] !== 'application/json')
+        throw new Failure(403, 'AI is available only on the local server.')
+      if (req.headers['x-canvas-status'] === '1') return res.end(JSON.stringify({ configured: !!key }))
+      if (!key) throw new Failure(503, 'Set GEMINI_API_KEY in .env.local and restart the editor.')
+      if (running) throw new Failure(429, 'An image request is already in progress.')
+      running = acquired = true
+      const input: RequestData = await read(req, 20_000_000)
+      const result = await generate(input, key, signal)
+      if (input.task === 'upscale') {
+        const { mimeType, data } = result.assets[0]
+        const file = Buffer.from(data, 'base64')
+        if (
+          file.length < 33 ||
+          (mimeType === 'image/png'
+            ? file.readUInt32BE() !== 0x89504e47 ||
+              file.toString('ascii', 12, 16) !== 'IHDR' ||
+              file.readUInt32BE(file.length - 8) !== 0x49454e44
+            : file.readUInt16BE() !== 0xffd8 || file.readUInt16BE(file.length - 2) !== 0xffd9)
+        )
+          throw new Failure(502, 'Incomplete upscaled image.')
+        res.setHeader('Content-Type', mimeType)
+        res.end(file)
+      } else res.end(JSON.stringify(result))
+    } catch (e) {
+      if (abort.signal.aborted) return
+      res.statusCode = e instanceof Failure ? e.status : 502
+      res.end(
+        JSON.stringify({
+          error: signal.aborted
+            ? 'Gemini timed out. Try a smaller request.'
+            : e instanceof Failure
+              ? e.message
+              : 'Couldn’t reach Google. Check your connection.',
+        }),
+      )
+    } finally {
+      if (acquired) running = false
+    }
+  }
+}

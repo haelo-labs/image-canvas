@@ -1,4 +1,5 @@
-import { defineConfig, type Plugin } from 'vite'
+import { api } from './server/gemini.ts'
+import { loadEnv, defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 
 // The optional offline build embeds all assets, including the demo, for file:// use.
@@ -22,9 +23,18 @@ const portable: Plugin = {
   },
 }
 
+function localAI(mode: string): Plugin {
+  const key = loadEnv(mode, process.cwd(), 'GEMINI_API_KEY').GEMINI_API_KEY?.trim()
+  return {
+    name: 'local-gemini',
+    configureServer(server) { server.middlewares.use(api(key)) },
+    configurePreviewServer(server) { server.middlewares.use(api(key)) },
+  }
+}
+
 export default defineConfig(({ mode }) => ({
   base: './',
-  plugins: [react(), mode === 'portable' && portable],
+  plugins: [react(), localAI(mode), mode === 'portable' && portable],
   build: mode === 'portable' ? {
     outDir: 'offline',
     assetsInlineLimit: 4 * 1024 * 1024,

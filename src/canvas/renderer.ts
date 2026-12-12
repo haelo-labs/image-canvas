@@ -1,3 +1,4 @@
+import { projection as shadowProjection } from '../document/shadow.ts'
 import { flatten, shiftedTexture, sourceCrop, texture, type Texture } from '../document/composite.ts'
 import type { ImageDocument, Layer, Point, Rect, Size } from '../document/model.ts'
 import { clamp, cssMatrix, layout, project, type Camera } from './camera.ts'
@@ -17,7 +18,13 @@ function makePlane(texture: Texture, index: number) {
   return { texture, element, frame, slot: index }
 }
 
+function withinBudget(doc:ImageDocument) {
+  const total = doc.layers.reduce((n,l)=>n+Math.min(l.width,doc.width)*Math.min(l.height,doc.height),0)
+  return total <= 48_000_000
+}
+
 export function prepare(doc: ImageDocument) {
+  if (!withinBudget(doc)) throw new Error('Layers would need more than 48 megapixels. Reduce their size first.')
   const textures = doc.layers.map(layer => texture(layer, doc)).filter(t => t !== null)
   if (!textures.length) throw new Error('No visible pixels inside this document.')
   const crops = new Map(textures.map(t => [t.layer.id, sourceCrop(t, doc)]))
@@ -62,7 +69,7 @@ function gripPosition({ texture: t, projection: m }: HitPlane, size: Size) {
 }
 
 export function createRenderer(host: HTMLDivElement, initial: ImageDocument, assets: ReturnType<typeof prepare>) {
-  const flat = assets.flat
+  let flat = assets.flat
   flat.className = 'flat'
   let planes = assets.textures.map(makePlane)
   const outline = document.createElement('div')
@@ -102,7 +109,7 @@ export function createRenderer(host: HTMLDivElement, initial: ImageDocument, ass
       const a = displayed.layers[index], b = doc.layers[index]
       const singleEdit = a.id === b.id && doc.layers.every((layer, i) => i === index || layer === displayed.layers[i])
       const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y)
-      const dirty = singleEdit ? {
+      const dirty = singleEdit && !a.shadow && !b.shadow ? {
         x, y,
         width: Math.max(a.x + a.width, b.x + b.width) - x,
         height: Math.max(a.y + a.height, b.y + b.height) - y,
@@ -113,6 +120,30 @@ export function createRenderer(host: HTMLDivElement, initial: ImageDocument, ass
   }
 
   function apply(doc: ImageDocument) {
+    if (!withinBudget(doc)) return false
+    // Build the replacement offscreen. A failed decode or empty result must leave
+    // both the current planes and their picking masks intact.
+    const structural = doc.width !== committed.width || doc.height !== committed.height ||
+      doc.layers.length !== committed.layers.length || doc.layers.some(layer => {
+        const old = committed.layers.find(l => l.id === layer.id)
+        return !old || layer.image !== old.image || layer.opacity !== old.opacity ||
+          layer.visible !== old.visible || layer.shadow !== old.shadow || layer.name !== old.name ||
+          (old !== layer && !assets.crops.has(layer.id))
+      })
+    if (structural) {
+      const replacement = prepare(doc)
+      const newPlanes = replacement.textures.map(makePlane)
+      replacement.flat.className = 'flat'
+      flat.replaceWith(replacement.flat)
+      container.replaceChildren(...newPlanes.map(p => p.element))
+      assets = replacement
+      planes = newPlanes
+      flat = replacement.flat
+      grip.setAttribute('aria-valuemax', String(planes.length))
+      initial = committed = displayed = doc
+      hits = []
+      return true
+    }
     const next = []
     for (const layer of doc.layers) {
       const plane = planes.find(p => p.texture.layer.id === layer.id)
@@ -132,7 +163,7 @@ export function createRenderer(host: HTMLDivElement, initial: ImageDocument, ass
       next.push(plane)
     }
     planes = next
-    committed = doc
+    initial = committed = doc
     display(doc)
     return true
   }
@@ -222,6 +253,9 @@ export function createRenderer(host: HTMLDivElement, initial: ImageDocument, ass
       element.style.zIndex = String(i)
       element.style.opacity = String(opacity)
       texture.canvas.style.borderRadius = radius + 'px'
+      const shadow = shadowProjection(texture.layer, committed)
+      texture.canvas.style.filter = shadow ?
+        `drop-shadow(${shadow.x}px ${shadow.y}px ${shadow.blur/2}px rgba(0,0,0,${shadow.strength}))` : ''
       frame.hidden = i === activeIndex
       frame.style.setProperty('--pad', pad + 'px')
       frame.style.setProperty('--radius', (radius + pad) + 'px')

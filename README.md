@@ -1,19 +1,47 @@
 # Image Canvas
 
-A local React and TypeScript editor for layered images. Position and resize objects in the flat composition, separate the planes and move objects through the stack.
+A spatial image editor built with React and TypeScript. Move and resize artwork in a flat composition, open the stack to inspect individual planes, or use the floating composer to generate and edit scenes. The local canvas works without an account. Optional image operations use Google’s Gemini Developer API.
 
-## Run
+**Validation status** — A live 1K still life was generated, analyzed and separated into two layers through the local API. Local editing, archive and SVG round trips, request construction, error handling and simulated response workflows have also been tested. See the [capability report](CAPABILITIES.md) for the results and remaining live checks.
 
-Use Node.js 22.18+ and npm. From the project root, run
+## Run locally
+
+Use Node.js 22.18+ and npm in the project root.
 
 ```sh
 npm ci
 npm run dev
 ```
 
-Open the URL Vite prints. For a production build, run `npm run build` and serve `dist/` or run `npm run preview`. For a standalone copy, run `npm run portable` and open `offline/index.html` in a modern browser. That file embeds the sample, artwork, code and fonts.
+Open the loopback URL printed by Vite. Run `npm test` for the Node test suite. Run `npm run build` for a type-checked production build and `npm run preview` to serve it locally with the same optional API. Serving `dist/` as static files provides local editing only.
 
-Run `npm test` to check archive handling, document edits, perspective, picking, zoom and drag calculations.
+For a standalone copy, run `npm run portable` and open `offline/index.html` in a modern browser. It embeds the sample, artwork, application and fonts. The file URL never enables AI.
+
+## Enable AI
+
+1. Create a [Google AI Studio API key](https://aistudio.google.com/apikey) for a project with [paid Gemini API billing](https://ai.google.dev/gemini-api/docs/billing). Use an authorization key restricted to the Generative Language API. Confirm access to [Gemini Nano Banana 3](https://ai.google.dev/gemini-api/docs/models/gemini-nano-banana-3) and, for Auto, [Gemini 4 Neon](https://ai.google.dev/gemini-api/docs/models/gemini-4-neon).
+2. In the repository root, create a private `.env.local` with the following entry. Substitute the actual key locally. The repository ignores this file. You can also supply the same variable through the server environment.
+
+   ```dotenv
+   GEMINI_API_KEY=replace_with_your_key
+   ```
+
+3. Restart `npm run dev` or `npm run preview` and open the local HTTP address. The settings menu reports whether the server has a key. Only an actual request can establish access, quota and billing. Never prefix a secret with `VITE_`.
+4. To check image access independently of Neon, choose **Creation settings → Operation → Image** on an empty canvas, leave **1K** selected and submit one prompt. This is a paid request. **Auto** uses Neon for planning and can then issue a Nano Banana 3 request. Explicit image operations skip Neon. There is no model fallback.
+
+The server sends requests to fixed Google model endpoints. It accepts matching local HTTP origins and loopback connections only, with one active request per server. Keep it on your own machine. This is a local development and preview service, without public authentication or per-user budgets. Do not expose it through a public proxy.
+
+Local files stay on the device until you request AI or enable automatic refinement. Calls can include the current composite, target artwork, before image, document and layer names, placement, recent prompts, inferred context, marks and attached references. References stay attached across edits until removed or the document closes. AI requests can be billed even if cancelled. Each generated plate can incur a separate image charge. Review [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing) and your project quota first.
+
+## Use the composer
+
+- **Create** — Type a description and press Enter. Shift + Enter inserts a line break. Creation settings include aspect ratio, working resolution, a transparent asset, a layered composition and editable SVG. Use **+ → Add references** to supply up to eight images without replacing the document. Click a thumbnail to remove it.
+- **Separate** — Open a photo, then ask for layers. For deliberate control, choose **Separate layers** and describe just the elements to extract, or submit with an empty prompt for a general split. On a flat image, choose **Scene → Point to isolate**, tap the subject and press **Isolate**. The resulting stack expands. Select an existing layer before separating it further.
+- **Direct an edit** — Click a layer to target it. The composer shows its name. Use the target menu to return to **Entire scene**. Request a material, palette, lighting change or variation. Choose **Insert object** to add an independent asset or **Replace object** for a selected plate. Removing an independent layer reveals what is underneath. Describe the removal in a flat photo to request generative repair.
+- **Work precisely** — Choose **Paint a strict region** to paint, erase and size a mask. A transparent patch preserves pixels outside the mark. **Sketch a scene guide** gives the model visual context and permits a soft margin. **Keep silhouette** uses the alpha of a selected cutout for appearance changes. Press Escape to leave the region tools.
+- **Refine a placement** — Enable **Auto-refine moves** in settings to send a paid 1K request after a significant raster move, resize or reorder. Changes appear immediately. **Cancel** keeps the manual placement. **Compare** and **Show after** step through the same history as undo and redo. **Revert** keeps the earlier version. A new edit while comparing starts a new history branch.
+- **Edit locally** — With a selected layer, commands such as `move right 40px`, `resize 340x210`, `bring to front` and `send backward` work without AI. Click the target menu to remove a layer, adjust a dynamic graphic shadow, or change live SVG text, font and color. The [poster fixture](tests/fixtures/poster.svg) is a small editable example.
+- **Export** — Use the download icon for a composite PNG, the selected layer at native resolution, a layered ZIP or an SVG with live text and embedded raster artwork. ZIP is the preferred working format. Paid **2K**, **4K** and **8K** exports use direct upsampling and leave the editing document unchanged.
 
 ## Try it
 
@@ -45,11 +73,19 @@ The circles follow the artwork’s bounds, excluding transparent padding. They s
 
 Both views use alpha masks and projected bounds to pick pixels from front to back. Transparent areas let clicks through. A selected object stays draggable through an overlap, even after moving behind an opaque layer. A click without dragging picks the frontmost visible object. The grabbed pixel stays inside the document. Parts extending past its edges are clipped and reappear when moved back.
 
-Edits live in memory until you close, replace or reload the document. Source files are never overwritten. The prompt accepts text, but generation and automatic layer extraction are disabled. Files are decoded locally and the prompt is never submitted.
+Edits live in memory until you close, replace or reload the document. Source files are never overwritten.
 
 ## Import images
 
-Drop one file anywhere on the page, click the empty canvas or use **+**. A PNG, JPEG or WebP opens as one layer. To open multiple layers, use a ZIP containing one `manifest.json` and PNG or WebP files. Inspect [the sample archive](src/assets/last-light.zip) for a complete example.
+Drop one file anywhere on the page, click the empty canvas or use **+ → Open document**. A static SVG opens as individually selectable graphic and text elements. Photos open as a single layer. JPEG, PNG and WebP are recommended. The editor also recognizes GIF, BMP, ICO, AVIF, HEIC, HEIF, TIFF and JPEG XL when the browser can decode them. Animated files open as a still. For multiple layers, use a ZIP containing one `manifest.json` and PNG or WebP files. Inspect [the sample archive](src/assets/last-light.zip) for a complete example.
+
+### Large photos
+
+Open the original file directly. Photo and reference imports have no fixed source file size or pixel cutoff. Available memory and browser image decoders still set practical limits. Opening an image and preparing references happen locally.
+
+The editor keeps full resolution up to 25 megapixels and 8,192 pixels per side. Larger photos open as a proportional working copy. A smaller copy may be used if the browser cannot allocate the canvas. References are scaled separately to a maximum long edge of 1,280 pixels.
+
+**Export → Original** downloads the untouched source file, including its original metadata, while the photo is open. The PNG export includes edits at the displayed canvas dimensions. Layered ZIPs store the working layers only. Keep the source file separately if you need it later.
 
 ### Manifest version 1
 
@@ -84,19 +120,24 @@ The manifest declares the document size in pixels. Layers are listed **back to f
 }
 ```
 
-- Give each layer a unique string `id`, a `name`, a `file`, and the actual decoded `width` and `height`. All dimensions are positive integers.
+- Give each layer a unique string `id`, a `name`, a `file`, and its placed `width` and `height`. They must match the decoded image unless separate native `sourceWidth` and `sourceHeight` values are supplied. All dimensions are positive integers.
 - Integer offsets `x` and `y` start at the upper-left corner and default to zero. Content outside the document is clipped. Opacity ranges from 0 to 1 and defaults to 1. Visibility defaults to true.
 - Hidden and fully transparent layers stay in the document. Only planes containing visible pixels participate in navigation. The compositor uses normal source-over blending.
-- The importer accepts files up to 100 MiB, at most 48 layers, 8,192 pixels per side, 24 megapixels per image and 48 megapixels across layers. The manifest is limited to 128 KiB and extracted image data plus manifest to 128 MiB.
+- ZIP and SVG files have a 100 MiB input limit. ZIP documents support at most 48 layers, 8,192 pixels per side, 25 megapixels per image and 48 megapixels across layers. The manifest is limited to 128 KiB and extracted image data plus manifest to 128 MiB.
+
+- Exported archives can add `generated`, a `shadow` with normalized light coordinates and strength, and an `svg` flag. When true, the vector source accompanies its bitmap as `<file>.svg`. Only the current state is saved. History, references and conversation context remain in memory.
 
 ## Code map
 
 - `src/document/model.ts` defines the document and the immutable `setLayerPosition(doc, id, { x, y, width, height, z })` operation. X and Y are whole document pixels at the placed bitmap’s top-left corner. Width and height are its placed dimensions, including transparent padding. Z is the zero-based index in the full back-to-front layer array, including hidden layers. Omit a field to preserve its value. The on-screen counter numbers visible planes starting at 1.
-- The controller returned by `bindCanvas` supports `editor.position('boat', { x: 900, y: 570, z: 5 })`. It applies a single undoable edit to the active document, updates the composite, masks and spatial planes, and returns whether anything changed. Depth affects occlusion. Scale, perspective within the source image and lighting stay unchanged.
+- The controller returned by `bindCanvas` supports `editor.position('boat', { x: 900, y: 570, z: 5 })`. It applies a single undoable edit to the active document, updates the composite, masks and spatial planes, and returns whether anything changed. Stacking order controls overlap. Placement geometry remains independent from optional AI adaptation.
 - `src/document/manifest.ts` and `import.ts` validate and decode input. `composite.ts` draws a full-resolution flat image and derives cropped textures with alpha masks.
 - `src/canvas/camera.ts` projects parallel planes into the viewport. The same transform drives CSS rendering, inverse hit testing and depth dragging.
 - `src/canvas/renderer.ts` animates the planes and repaints the affected region during a drag. `selection.ts` handles picking and prospective order. `interactions.ts` routes input and keeps up to 100 edits in memory using shared source images.
 - `src/App.tsx` and `src/ui/` provide the drop target, prompt and controls. The app respects reduced-motion preferences.
+
+- `src/ai/` handles structured intent, scene context, masks, request preparation and validation of returned artwork. `server/gemini.ts` builds allowlisted Google API requests and filters responses.
+- `src/document/svg.ts`, `shadow.ts` and `export.ts` implement local graphics, anchored shadow rendering and serialization.
 
 ## License
 
