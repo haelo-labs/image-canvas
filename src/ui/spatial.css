@@ -120,9 +120,6 @@ dialog.studio {
   .studio-top .studio-done { padding: 0 12px; font-size: 12px }
   .studio-instructions { font-size: 11px }
 }
-@media (max-width: 360px) {
-  .editing .actions .help { display: none }
-}
 @media (max-height: 510px) {
   .studio-photo canvas { max-height: 33dvh; max-width: min(28vw,220px) }
   .studio-bottom { bottom: 10px }

@@ -35,7 +35,7 @@ export function Help() {
         <p>Use ← and → for spacing, ↑ and ↓ to select, and Shift + ↑ or ↓ to reorder. Esc cancels a drag or clears selection.</p>
         <p>Use the top-right brush to paint the area to edit. Press Escape to exit. Use + to attach references, isolate an object or edit selected SVG text.</p>
         <p>Describe what you want in the prompt, including any format, aspect ratio or size. You can ask for separate layers, a transparent asset or an editable SVG.</p>
-        <p>Deselect after moving or resizing, or collapse the stack after reordering. With AI enabled, the editor sends a preview of the full picture and a mask to match lighting. Offline, it estimates lighting locally. Hold Show original to compare.</p>
+        <p>Deselect after moving or resizing, or collapse the stack after reordering. The highlight shows what moved. With AI enabled, light, shadows and reflections can change across the scene. Offline, the editor estimates lighting locally. Hold Show original to compare.</p>
         <p>AI requests send relevant images, instructions and context to an external service.</p>
         <p>Undo to compare the previous version and redo to restore. Export a layered ZIP before choosing Start fresh or opening another document.</p>
       </div>

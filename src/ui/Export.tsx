@@ -20,7 +20,7 @@ export function Export({
   busy: boolean
 }) {
   return (
-    <Menu title="Export" icon={<Download size={19} />} side="export">
+    <Menu title="Export" icon={<Download size={16} />} className="fit" side="export" showTitle>
       {busy && <p>Finish or cancel the current request to export your edits.</p>}
       <button disabled={busy} onClick={() => run('png')}>
         <FileImage />

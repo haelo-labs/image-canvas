@@ -567,20 +567,32 @@ async function run() {
       'collapsing after a reorder samples the final surfaces and preserves the other layers',
     )
     const beforeLighting = requests.length
-    await relight(hidden, [originalLayer.id], job.signal)
-    await relight(visible, [originalLayer.id], AbortSignal.abort()).catch(() => {})
+    await relight(hidden, new Map([[originalLayer.id, occluded]]), job.signal)
+    await relight(visible, new Map([[originalLayer.id, hidden]]), AbortSignal.abort()).catch(() => {})
     check(requests.length === beforeLighting, 'fully hidden and cancelled placements never submit a lighting request')
     const blocker = { ...fill, id: 'blocker', x: 360, y: 120, width: 40, height: 190 }
-    const batch = { ...relit, layers: [...relit.layers, blocker, { ...fill, x: 28 }] }
+    const buried = { ...fill, id: 'buried', x: 310, y: 180, width: 35, height: 45 }
+    const invisible = { ...fill, id: 'invisible', visible: false }
+    const batch = { ...relit, layers: [backdrop, buried, relit.layers[1], blocker, { ...fill, x: 28 }, invisible] }
     const response = surface(512, 512)
+    response.drawImage(flatten(batch), 0, 0)
     response.fillStyle = '#aa5055'
-    response.fillRect(0, 0, 512, 512)
+    response.fillRect(310, 170, 110, 108)
+    response.fillRect(45, 50, 36, 36)
+    // A shadow falls on the floor, beyond the moved subject. A reflection
+    // lands on a separate foreground object passing in front of it.
+    response.fillStyle = '#454550'
+    response.fillRect(310, 325, 128, 40)
+    response.fillStyle = '#9fddee'
+    response.fillRect(360, 120, 40, 190)
     fixtures.push({ text: '', assets: [await photo(response.canvas)] })
-    const lit = await relight(batch, [originalLayer.id, fill.id], job.signal)
+    const lit = await relight(batch, new Map([[originalLayer.id, litScene], [fill.id, visible]]), job.signal)
     const lighting = requests.at(-1)!
-    check(requests.length === beforeLighting + 1 && lighting.task === 'mask' && lighting.images.length === 2 &&
-      lighting.images[1].mimeType === 'image/png' && lighting.prompt.includes('complete final composition'),
-      'multiple layer placements share one masked full-picture request')
+    check(requests.length === beforeLighting + 1 && lighting.task === 'image' && lighting.images.length === 2 &&
+      lighting.images[1].mimeType === 'image/png' && lighting.size === '1K' && lighting.ratio === '1:1' &&
+      lighting.prompt.includes('entire scene') && lighting.prompt.includes('outside the white areas') &&
+      lighting.prompt.includes('176,234,137,195 depth 1 to 586,234,254,371 depth 2'),
+      'multiple placements share one unrestricted scene render with before and after placement and depth')
     const [preview, coverage] = await Promise.all(lighting.images.map(async a => {
       const bitmap = await decode(new Blob([bytes(a.data)], { type: a.mimeType }))
       const ctx = surface(512, 512)
@@ -591,15 +603,24 @@ async function run() {
     check(preview(20, 400) < 70 && preview(480, 400) > 225 && preview(380, 240) > 235 &&
       coverage(380, 240) === 0 && coverage(330, 240) === 255 && coverage(60, 60) === 255 &&
       coverage(305, 125) === 0 && coverage(120, 151) === 0,
-      'lighting sees both sides of the backdrop and masks only final visible placements, preserving cutout holes')
-    const [prior, after] = [batch, lit].map(doc => pixels(flatten({ ...doc, layers: [doc.layers[1]] })))
-    check(lit.layers[0] === batch.layers[0] && lit.layers[2] === blocker &&
-      lit.layers[1].image === originalLayer.image && lit.layers[1].light?.field && lit.layers[3].light?.field &&
-      lit.layers[1].shadow === relit.layers[1].shadow && lit.layers[1].x === 300 && lit.layers[1].width === 130 &&
+      'the location guide highlights only final visible placements, preserving cutout holes')
+    const [prior, after] = [batch, lit].map(doc => pixels(flatten({ ...doc, layers: [doc.layers[2]] })))
+    check(lit.layers[1] === buried && lit.layers[5] === invisible &&
+      lit.layers[2].image === originalLayer.image && lit.layers[2].light?.field && lit.layers[4].light?.field &&
+      lit.layers[2].shadow === relit.layers[1].shadow && lit.layers[2].x === 300 && lit.layers[2].width === 130 &&
       after.every((v, i) => i % 4 !== 3 || v === prior[i]) &&
       after[4 * (240 * 512 + 330)] > prior[4 * (240 * 512 + 330)] + 10 &&
       after[4 * (240 * 512 + 380)] === prior[4 * (240 * 512 + 380)],
-      'model lighting changes visible tones while protecting placement, source pixels, alpha, shadows and occluders')
+      'relighting keeps geometry, alpha, source pixels, local shadows and hidden artwork intact')
+    const [beforeFloor, floor] = [batch, lit].map(doc => pixels(flatten({ ...doc, layers: [doc.layers[0]] })))
+    const result = pixels(flatten(lit))
+    check(lit.layers[0].light?.field && lit.layers[3].light?.field &&
+      lit.layers.every((layer, i) => layer.image === batch.layers[i].image) &&
+      floor[4 * (340 * 512 + 380)] < beforeFloor[4 * (340 * 512 + 380)] - 50 &&
+      floor[4 * (240 * 512 + 330)] === beforeFloor[4 * (240 * 512 + 330)] &&
+      floor[4 * (400 * 512 + 20)] === beforeFloor[4 * (400 * 512 + 20)] &&
+      result[4 * (240 * 512 + 380)] < 215,
+      'background shadows and foreground reflections reach other layers without leaking under subjects or into unaffected areas')
     const saved = await importFile(new File([await archive(lit)], 'lighting.zip'))
     check(same(flatten(lit), flatten(saved)), 'ZIP restores the model lighting exactly once')
     dispose(saved)
@@ -756,6 +777,22 @@ async function run() {
         preview.width === 1536 && preview.height === 2048 && renderer.composite.width === width &&
         renderer.composite.height === height, 'expanded 24 MP stack sends one compact preview with the original framing')
       preview.close()
+      const top = large.doc.layers[2]
+      const placement = setLayerPosition(large.doc, top.id, { x: 150 })
+      const lightingImage = surface(768, 1024)
+      lightingImage.fillStyle = '#475830'
+      lightingImage.fillRect(0, 0, 768, 1024)
+      fixtures.push({ text: '', assets: [await photo(lightingImage.canvas)] })
+      const updated = await relight(placement, new Map([[top.id, large.doc]]), job.signal)
+      const requestLight = requests.at(-1)!
+      check(requestLight.task === 'image' && requestLight.size === '1K' && requestLight.ratio === '3:4' &&
+        requestLight.images.every(image => {
+          const frame = dimensions(bytes(image.data))
+          return frame.width === 768 && frame.height === 1024
+        }) && updated.width === width && updated.height === height &&
+        updated.layers.every((layer, i) => layer.image === large.doc.layers[i].image && layer.light?.field) &&
+        renderer.apply(updated) && renderer.apply(large.doc),
+        '24 MP scene lighting updates visible surfaces from a single bounded frame and restores original layers')
       const removal = largeScene.objects.map((s, i) => i === 0 ? null : s.origin)
       const replacement = surface(1536, 2048)
       replacement.fillStyle = '#4060ff'

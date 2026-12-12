@@ -6,12 +6,14 @@ export function Menu({
   children,
   side = '',
   className = 'icon',
+  showTitle = false,
 }: {
   title: string
   icon: ReactNode
   children: ReactNode
   side?: string
   className?: string
+  showTitle?: boolean
 }) {
   const ref = useRef<HTMLDetailsElement>(null)
   useEffect(() => {
@@ -39,6 +41,7 @@ export function Menu({
     >
       <summary className={className} title={title} aria-label={title}>
         {icon}
+        {showTitle && <span>{title}</span>}
       </summary>
       <div
         className="popover"

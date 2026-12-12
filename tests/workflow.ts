@@ -45,9 +45,10 @@ window.fetch = async (url, init) => {
     const camera = scene.camera.changed ? 'Retake the scene from the new viewpoint.' : ''
     return Response.json({ text: JSON.stringify({ camera, edits }), assets: [] })
   }
-  if (request.task === 'mask') {
+  const lighting = request.task === 'image' && request.prompt.startsWith('Relight the entire scene')
+  if (request.task === 'mask' || lighting) {
     const painted = request.images.length === 2 && request.prompt.includes('Edit only the marked area')
-    const lighting = request.images.length === 2 && request.prompt.startsWith('Relight only')
+    if (lighting && (request.images.length !== 2 || request.size !== '1K')) throw new Error('Missing lighting guide')
     if (!lighting && !painted && (request.images.length !== 3 || !/(Move|Remove) /.test(request.prompt)))
       throw new Error('Missing placement guide')
     const { width, height } = dimensions(bytes(request.images[0].data))

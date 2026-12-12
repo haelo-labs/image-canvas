@@ -3,24 +3,34 @@ import { paintable, type ImageDocument, type Layer, type Rect } from './model.ts
 // RGB above and below the subject. Keep the original reading across moves,
 // so a round trip restores the source rather than accumulating color casts.
 type Ambient = [number, number, number, number, number, number]
-// A small layer-local RGBA correction keeps full-resolution textures intact.
-// The optional field is raw base64, never document markup or a remote URL.
-export const lightSide = 64
+// Raw square RGBA fields. Their encoded lengths also identify the side of
+// the original 64 px fields, without changing the ZIP manifest format.
+export const fieldSides = [64, 128, 256] as const
+function fieldSide(data: string) {
+  return fieldSides.find((side) => data.length === 4 * Math.ceil((side ** 2 * 4) / 3))
+}
 export type Lighting =
   | { reference: Ambient; current: Ambient; field?: string }
   | { reference?: never; current?: never; field: string }
+
+// Reflections and cast shadows belong to one layout. Never feed their old
+// locations back into a new render, even if the second request is stopped.
+export function clearSceneLighting(doc: ImageDocument) {
+  if (!doc.layers.some((l) => l.light?.field)) return doc
+  const layers = doc.layers.map((layer) => {
+    if (!layer.light?.field) return layer
+    const { reference, current } = layer.light
+    return { ...layer, light: reference ? { reference, current } : undefined }
+  })
+  return { ...doc, layers }
+}
 
 export function readLighting(value: unknown): Lighting | undefined {
   if (value === undefined) return
   const { reference, current, field } = (value ?? {}) as Lighting
   const invalid = new Error('Invalid layer lighting.')
   if (field !== undefined) {
-    if (
-      typeof field !== 'string' ||
-      field.length !== 4 * Math.ceil((lightSide ** 2 * 4) / 3) ||
-      !/^[A-Za-z0-9+/]+==$/.test(field)
-    )
-      throw invalid
+    if (typeof field !== 'string' || !fieldSide(field) || !/^[A-Za-z0-9+/]+==$/.test(field)) throw invalid
     if (current === undefined && reference === undefined) return { field }
   }
   const valid = (rgb: unknown): rgb is Ambient =>
@@ -57,6 +67,7 @@ export function artwork(layer: Layer): ImageBitmap | HTMLCanvasElement {
     ctx.fillRect(0, 0, canvas.width, canvas.height)
   }
   if (light.field) {
+    const lightSide = fieldSide(light.field)!
     const map = document.createElement('canvas')
     map.width = map.height = lightSide
     const field = map.getContext('2d')!
@@ -221,7 +232,7 @@ export function finishLighting(
   // color correction applied earlier in the very same pass.
   const layers = doc.layers.map((layer) => {
     const base = placements.get(layer.id)
-    return base ? adapt(base, doc, layer, bounds, true) : layer
+    return base ? adapt(clearSceneLighting(base), doc, layer, bounds, true) : layer
   })
   return layers.some((l, i) => l !== doc.layers[i]) ? { ...doc, layers } : doc
 }

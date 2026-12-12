@@ -1,5 +1,6 @@
 import type { ImageDocument, Layer, LayerPosition, Point, Rect } from '../document/model.ts'
 import { reorder, setLayerPosition } from '../document/model.ts'
+import { clearSceneLighting } from '../document/lighting.ts'
 import { changeOpening, clamp, draggedIndex, initialCamera, unproject, zoomAt } from './camera.ts'
 import type { Renderer } from './renderer.ts'
 import { canMove, cycleAt, type Move } from './selection.ts'
@@ -43,6 +44,8 @@ type Gesture = {
 
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
 const middle = (a: Point, b: Point) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
+const samePlacement = (a: Layer, b: Layer) => a.id === b.id && a.image === b.image &&
+  a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
 
 export type SettlePlacement = (current: ImageDocument, changes: Map<string, ImageDocument>, bounds: Renderer['bounds']) => void
 
@@ -121,8 +124,8 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
         if (id === selected && !closed) continue
         placements.delete(id)
         const a = base.layers.find(l => l.id === id), b = doc.layers.find(l => l.id === id)
-        if (a && b && a.image === b.image && (a.x !== b.x || a.y !== b.y || a.width !== b.width ||
-            a.height !== b.height || base.layers.indexOf(a) !== doc.layers.indexOf(b))) completed.set(id, base)
+        if (a && b && a.image === b.image && (!samePlacement(a, b) ||
+            base.layers.indexOf(a) !== doc.layers.indexOf(b))) completed.set(id, base)
       }
       if (completed.size) settle?.(doc, completed, scene.bounds)
     }
@@ -227,12 +230,24 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
     else if (previous.layers.length !== next.layers.length) camera.travel = travelGoal = 0
     if (previous.width !== next.width || previous.height !== next.height) fit()
     if (!moved) placements.clear()
-    else if (settle && count > 1 && !placements.has(moved)) placements.set(moved, previous)
+    // Reordering one layer can change another's index before it is moved.
+    // All depth changes in a batch must use the same starting order.
+    else if (settle && count > 1 && !placements.has(moved))
+      placements.set(moved, placements.values().next().value ?? previous)
     onChange(doc, previous, moved)
     invalidate()
     return true
   }
   function edit(next: ImageDocument, moved?: string) {
+    if (next === doc) return false
+    // Drop the previous layout's lighting on commit, never on Undo/Redo.
+    // Reversing the entire pending batch restores it without another render.
+    if (moved || doc.layers.some(l => !next.layers.some(n => n.id === l.id))) {
+      const start = placements.values().next().value
+      if (start && start.layers.length === next.layers.length &&
+          start.layers.every((layer, i) => samePlacement(layer, next.layers[i]))) next = { ...next, layers: start.layers }
+      else next = clearSceneLighting(next)
+    }
     if (!apply(next, past, moved)) return false
     future.length = 0
     collect()

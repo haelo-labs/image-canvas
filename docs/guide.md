@@ -34,7 +34,7 @@ Opening a file and previewing a drag or resize happen in your browser. With AI e
 | Action | Request |
 | --- | --- |
 | Submit a prompt | Depending on the edit, the app can send the composition, selected artwork, layer names and positions, recent prompts, masks and references. References stay attached until you remove them or close the document. Each generated layer can be billed separately. |
-| Deselect a moved or resized raster layer, or collapse a reordered stack | One automatic lighting request for the changed visible layers together. The model receives a preview of the full composition up to 1,024 px across and a mask. The editor keeps the source textures and transparency. Cast shadows are calculated locally. |
+| Deselect a moved or resized raster layer, or collapse a reordered stack | One 1K lighting request includes the full composition, a guide showing what moved, and the previous and new positions, sizes and stacking order. Shadows and reflections can change on other visible raster layers. The original textures and transparency stay intact. |
 | Enter **Spatial edit** | Two parallel requests analyze the same preview for scene layout and depth. The unchanged scene is cached for the session. Moving objects and exploring the 3D view stay local until you render. |
 | Choose **Done & render** | A move or camera change triggers planning followed by an image render. Removing a subject with the camera fixed skips planning. |
 | Upscale a download | A flattened picture goes to the image model. Small sources can require an intermediate 2K step for an 8K download. |
@@ -142,7 +142,7 @@ The manifest declares the document size in pixels. Layers are listed **back to f
 - Hidden and fully transparent layers stay in the document. Only planes containing visible pixels participate in navigation. The compositor uses normal source-over blending.
 - ZIP and SVG files have a 100 MiB input limit. ZIP documents support at most 48 layers, 8,192 pixels per side, 25 megapixels per image and 48 megapixels across native layer images. Enlarging a layer on the canvas does not increase its native pixel count. The manifest is limited to 2 MiB and extracted image data plus manifest to 128 MiB.
 
-- Exported archives can add `generated`, a `shadow` with normalized light coordinates and strength, `light` with optional reference and current RGB samples and a base64-encoded 64 × 64 RGBA lighting field, and an `svg` flag. When true, the vector source accompanies its bitmap as `<file>.svg`. Only the current state is saved. History, references and conversation context remain in memory.
+- Exported archives can add `generated`, a `shadow` with normalized light coordinates and strength, `light` with optional reference and current RGB samples and a base64-encoded square RGBA lighting field (64, 128 or 256 pixels per side), and an `svg` flag. When true, the vector source accompanies its bitmap as `<file>.svg`. Only the current state is saved. History, references and conversation context remain in memory.
 
 ## Development
 

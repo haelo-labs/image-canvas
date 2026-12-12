@@ -128,6 +128,7 @@ export default function App() {
   const pendingResult = useRef<{ result: Change; base?: ImageDocument } | null>(null)
   const sessionDoc = blank ? undefined : session?.document
   const running = !!progress
+  const historyLocked = running || busy || original || !!info?.moving
   const layer = sessionDoc?.layers.find((l) => l.id === info?.id)
   const open = () => {
     if (!busy) inputRef.current?.click()
@@ -165,13 +166,13 @@ export default function App() {
     if (active.current || pendingResult.current) return
     const ids = [...placements.keys()]
     void run(async (signal, status) => {
-      status('Matching light and shadows…')
+      status('Matching light and shadows across the scene…')
       await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
       signal.throwIfAborted()
       const local = finishLighting(current, placements, bounds)
       if (ready) {
         try {
-          return { doc: await relight(local, ids, signal), label: '' }
+          return { doc: await relight(local, placements, signal), label: '' }
         } catch {
           signal.throwIfAborted()
           return { doc: local, label: 'AI lighting unavailable. Applied local lighting.' }
@@ -541,53 +542,50 @@ export default function App() {
           )}
         </div>
         <div className="actions">
+          <button
+            className="icon history"
+            aria-label="Undo"
+            title="Undo · ⌘/Ctrl + Z"
+            disabled={historyLocked || !sessionDoc || !(info?.canUndo || session?.generated)}
+            onClick={() => history()}
+          >
+            <Undo2 size={17} />
+          </button>
+          <button
+            className="icon history"
+            aria-label="Redo"
+            title={blank ? 'Redo generation' : 'Redo · ⌘/Ctrl + Shift + Z'}
+            disabled={historyLocked || !(blank || info?.canRedo)}
+            onClick={() => history(true)}
+          >
+            <Redo2 size={17} />
+          </button>
           {sessionDoc ? (
             <>
-              {session?.edited && (
-                <button
-                  className="icon original-hold"
-                  title="Press and hold to show original"
-                  aria-label="Show original"
-                  aria-pressed={original}
-                  onContextMenu={e => e.preventDefault()}
-                  onPointerDown={(e) => {
-                    if (e.button || !e.isPrimary) return
-                    e.currentTarget.setPointerCapture(e.pointerId)
+              <button
+                className="icon original-hold"
+                title="Press and hold to show original"
+                aria-label="Show original"
+                aria-pressed={original}
+                disabled={!session?.edited}
+                onContextMenu={e => e.preventDefault()}
+                onPointerDown={(e) => {
+                  if (e.currentTarget.disabled || e.button || !e.isPrimary) return
+                  e.currentTarget.setPointerCapture(e.pointerId)
+                  setOriginal(true)
+                }}
+                onPointerUp={() => setOriginal(false)}
+                onLostPointerCapture={() => setOriginal(false)}
+                onPointerCancel={() => setOriginal(false)}
+                onBlur={() => setOriginal(false)}
+                onKeyDown={(e) => {
+                  if (e.key === ' ' || e.key === 'Enter') {
+                    e.preventDefault()
                     setOriginal(true)
-                  }}
-                  onPointerUp={() => setOriginal(false)}
-                  onLostPointerCapture={() => setOriginal(false)}
-                  onPointerCancel={() => setOriginal(false)}
-                  onBlur={() => setOriginal(false)}
-                  onKeyDown={(e) => {
-                    if (e.key === ' ' || e.key === 'Enter') {
-                      e.preventDefault()
-                      setOriginal(true)
-                    }
-                  }}
-                  onKeyUp={e => { if (e.key === ' ' || e.key === 'Enter') setOriginal(false) }}
-                ><Eye size={18}/></button>
-              )}
-              {(info?.canUndo || session?.generated) && (
-                <button
-                  className="icon history"
-                  aria-label="Undo"
-                  title="Undo · Compare before"
-                  onClick={() => history()}
-                >
-                  <Undo2 size={17} />
-                </button>
-              )}
-              {info?.canRedo && (
-                <button
-                  className="icon history"
-                  aria-label="Redo"
-                  title="Redo · Compare after"
-                  onClick={() => history(true)}
-                >
-                  <Redo2 size={17} />
-                </button>
-              )}
+                  }
+                }}
+                onKeyUp={e => { if (e.key === ' ' || e.key === 'Enter') setOriginal(false) }}
+              ><Eye size={18}/></button>
               <button
                 type="button"
                 className="icon paint-toggle"
@@ -626,7 +624,6 @@ export default function App() {
                 <span>{info?.zoom ?? 100}%</span>
               </button>
               <Export doc={sessionDoc} original={session?.original} layer={layer} run={save} ready={ready} busy={running} />
-              <Help />
               <button
                 className="fit start-fresh"
                 title="Start fresh"
@@ -638,19 +635,12 @@ export default function App() {
               </button>
             </>
           ) : (
-            <>
-              {blank && (
-                <button className="icon" aria-label="Redo generation" onClick={() => history(true)}>
-                  <Redo2 size={17} />
-                </button>
-              )}
-              <button className="sample" onClick={() => load()} disabled={busy}>
-                <img src={thumb} alt="" />
-                Try sample
-              </button>
-              <Help />
-            </>
+            <button className="sample" onClick={() => load()} disabled={busy}>
+              <img src={thumb} alt="" />
+              Try sample
+            </button>
           )}
+          <Help />
         </div>
       </header>
 

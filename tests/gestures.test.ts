@@ -561,6 +561,46 @@ test('depth changes wait for collapse, even with the layer still selected', t =>
   assert.equal(batches.length, 1)
 })
 
+test('scene lighting follows placement history and clears stale reflections when the layout changes', t => {
+  const { editor, state, flush, send, batches } = setup(t)
+  const base = editor.original
+  const lit = {
+    ...base,
+    layers: base.layers.map(l => ({ ...l, light: { field: 'scene-' + l.id } })),
+  }
+  assert.ok(editor.finishPlacement(base, lit))
+  editor.select('b')
+  editor.position('b', { x: 45 })
+  flush()
+  assert.ok(state.edits.at(-1)?.layers.every(l => !l.light?.field))
+  editor.position('b', { x: 0 })
+  editor.select(null)
+  flush()
+  assert.equal(state.edits.at(-1)?.layers, lit.layers)
+  assert.equal(batches.length, 0)
+  editor.toggle()
+  flush()
+  editor.position('a', { z: 1 })
+  editor.position('b', { z: 1 })
+  editor.toggle()
+  flush()
+  assert.equal(state.edits.at(-1)?.layers, lit.layers)
+  assert.equal(batches.length, 0)
+  editor.select('b')
+  editor.arrange(0)
+  flush()
+  assert.ok(state.edits.at(-1)?.layers.every(l => !l.light?.field))
+  editor.undo()
+  flush()
+  assert.equal(state.edits.at(-1)?.layers, lit.layers)
+  send('keydown', { key: 'Backspace' })
+  assert.ok(state.edits.at(-1)?.layers.every(l => !l.light?.field))
+  editor.undo()
+  flush()
+  assert.equal(state.edits.at(-1)?.layers, lit.layers)
+  assert.equal(batches.length, 0)
+})
+
 test('reversed and undone placements do not start a lighting pass', t => {
   const { editor, flush, batches } = setup(t)
   editor.select('b')
