@@ -5,18 +5,42 @@ import type { ImageDocument, Layer, Point, Rect, Size } from '../document/model.
 import { clamp, cssMatrix, layout, project, type Camera } from './camera.ts'
 import { canMove, hitsAt, pick, previewIndex, type HitPlane, type Move } from './selection.ts'
 import { contentBounds, handles, resizeCursor, type Handle } from './resize.ts'
+import { draw as scaledCopy } from '../document/raster.ts'
+
+// Keep composited surfaces small even when a 1K plate spans a 24 MP photo.
+// Picking and exports continue to use document coordinates and source alpha.
+const displayUnits = (box: Size) => Math.max(1, box.width / 1024, box.height / 1024)
+const svg = 'http://www.w3.org/2000/svg'
 
 function makePlane(texture: Texture, index: number) {
   const element = document.createElement('div')
   element.className = 'plane'
-  element.style.width = texture.width + 'px'
-  element.style.height = texture.height + 'px'
-  texture.canvas.style.opacity = String(texture.layer.opacity)
-  element.appendChild(texture.canvas)
-  const frame = document.createElement('div')
-  frame.className = 'frame'
-  element.appendChild(frame)
-  return { texture, element, frame, slot: index }
+  const units = displayUnits(texture)
+  element.style.width = texture.width / units + 'px'
+  element.style.height = texture.height / units + 'px'
+  const { width, height } = texture.canvas
+  const k = Math.max(width, height) / 2048
+  const preview = k <= 1 ? texture.canvas : scaledCopy(texture.canvas, {
+    width: Math.ceil(width / k), height: Math.ceil(height / k),
+  }).canvas
+  preview.style.opacity = String(texture.layer.opacity)
+  element.appendChild(preview)
+  const frame = document.createElementNS(svg, 'path')
+  return { texture, element, preview, units, frame, slot: index }
+}
+
+// Project outlines onto a single screen-space overlay so neighboring artwork
+// cannot hide them. Stroke width is independent of the source pixel density.
+function perimeter({ texture: t, projection: m, radius = 0, pad = 0 }: HitPlane) {
+  const l = t.x - pad, r = t.x + t.width + pad, u = t.y - pad, b = t.y + t.height + pad
+  const k = radius + pad
+  const point = (x: number, y: number) => {
+    const p = project(m, x, y)
+    return p.x + ',' + p.y
+  }
+  return `M${point(l+k,u)} ` +
+    `L${point(r-k,u)} Q${point(r,u)} ${point(r,u+k)} L${point(r,b-k)} Q${point(r,b)} ${point(r-k,b)} ` +
+    `L${point(l+k,b)} Q${point(l,b)} ${point(l,b-k)} L${point(l,u+k)} Q${point(l,u)} ${point(l+k,u)} Z`
 }
 
 export function prepare(doc: ImageDocument) {
@@ -29,10 +53,12 @@ export function prepare(doc: ImageDocument) {
 }
 
 function positionFrame(element: HTMLElement, hit: HitPlane, scale: number, weight: number, box: Rect = hit.texture) {
-  element.style.width = box.width + 'px'
-  element.style.height = box.height + 'px'
-  element.style.transform = cssMatrix(hit.projection, box)
-  element.style.setProperty('--line', weight / scale + 'px')
+  const units = displayUnits(box)
+  element.style.width = box.width / units + 'px'
+  element.style.height = box.height / units + 'px'
+  element.style.transform = cssMatrix(hit.projection, box, units)
+  element.style.setProperty('--line', weight / (scale * units) + 'px')
+  return units
 }
 
 function addHandles(outline: HTMLElement) {
@@ -78,6 +104,10 @@ export function createRenderer(host: HTMLDivElement, initial: ImageDocument, ass
   const container = document.createElement('div')
   container.className = 'spatial'
   container.append(...planes.map(p => p.element))
+  const frames = document.createElementNS(svg, 'svg')
+  frames.classList.add('plane-frames')
+  frames.setAttribute('aria-hidden', 'true')
+  frames.append(...planes.map(p => p.frame))
   const grip = document.createElement('div')
   grip.className = 'depth-grip'
   grip.title = 'Drag down-left to bring forward or up-right to send backward'
@@ -87,7 +117,7 @@ export function createRenderer(host: HTMLDivElement, initial: ImageDocument, ass
   grip.setAttribute('aria-valuemin', '1')
   grip.setAttribute('aria-valuemax', String(planes.length))
   grip.hidden = outline.hidden = hoverBox.hidden = true
-  host.replaceChildren(flat, container, hoverBox, outline, grip)
+  host.replaceChildren(flat, container, frames, hoverBox, outline, grip)
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
   let hits: HitPlane[] = []
   let previous = 0
@@ -132,6 +162,7 @@ export function createRenderer(host: HTMLDivElement, initial: ImageDocument, ass
       replacement.flat.className = 'flat'
       flat.replaceWith(replacement.flat)
       container.replaceChildren(...newPlanes.map(p => p.element))
+      frames.replaceChildren(...newPlanes.map(p => p.frame))
       assets = replacement
       planes = newPlanes
       flat = replacement.flat
@@ -151,6 +182,7 @@ export function createRenderer(host: HTMLDivElement, initial: ImageDocument, ass
         if (shifted.canvas !== plane.texture.canvas) {
           const replacement = makePlane(shifted, plane.slot)
           plane.element.replaceWith(replacement.element)
+          plane.frame.replaceWith(replacement.frame)
           next.push(replacement)
           continue
         }
@@ -175,6 +207,7 @@ export function createRenderer(host: HTMLDivElement, initial: ImageDocument, ass
     const expanded = camera.open > 0
     const strength = clamp(camera.open * 4, 0, 1)
     container.hidden = !expanded
+    frames.style.display = expanded ? '' : 'none'
     flat.hidden = expanded
     let animating = false
     let order = planes
@@ -218,15 +251,15 @@ export function createRenderer(host: HTMLDivElement, initial: ImageDocument, ass
     if (active) {
       const layer = preview?.layers.find(l => l.id === selected) ?? active.texture.layer
       const box = expanded ? active.texture : bounds(layer)
-      positionFrame(outline, active, scale, 1.5 + 0.35 * strength, box)
+      const units = positionFrame(outline, active, scale, 1.5 + 0.35 * strength, box)
       // Handles stay circular and the same screen size at every zoom level.
       outline.classList.toggle('resizable', !expanded && !move)
-      outline.style.setProperty('--inverse-scale', String(1 / scale))
+      outline.style.setProperty('--inverse-scale', String(1 / (scale * units)))
       outline.classList.toggle('narrow', box.width * scale < 48)
       outline.classList.toggle('short', box.height * scale < 48)
       outline.classList.toggle('tiny', Math.min(box.width, box.height) * scale < 20)
-      outline.style.setProperty('--pad', (active.pad ?? 0) + 'px')
-      outline.style.setProperty('--radius', ((active.radius ?? 0) + (active.pad ?? 0)) + 'px')
+      outline.style.setProperty('--pad', (active.pad ?? 0) / units + 'px')
+      outline.style.setProperty('--radius', ((active.radius ?? 0) + (active.pad ?? 0)) / units + 'px')
       outline.style.setProperty('--strength', String(strength))
       outline.style.opacity = String(Math.max(0.35, active.opacity))
       outline.classList.toggle('over', hover === selected)
@@ -242,27 +275,25 @@ export function createRenderer(host: HTMLDivElement, initial: ImageDocument, ass
       grip.setAttribute('aria-valuenow', String((move ? Math.round(move.slot) : activeIndex) + 1))
       grip.classList.toggle('moving', !!move)
     }
-    if (expanded) order.forEach(({ element, texture, frame }, i) => {
-      const { opacity, projection, radius = 0, pad = 0 } = hits[i]
+    if (expanded) order.forEach(({ element, texture, preview, frame, units }, i) => {
+      const { opacity, projection, radius = 0 } = hits[i]
       const over = texture.layer.id === hover
-      element.style.transform = cssMatrix(projection, texture)
+      element.style.transform = cssMatrix(projection, texture, units)
       element.style.zIndex = String(i)
       element.style.opacity = String(opacity)
-      texture.canvas.style.borderRadius = radius + 'px'
+      preview.style.borderRadius = radius / units + 'px'
       const shadow = shadowProjection(texture.layer, committed)
-      texture.canvas.style.filter = shadow ?
-        `drop-shadow(${shadow.x}px ${shadow.y}px ${shadow.blur/2}px rgba(0,0,0,${shadow.strength}))` : ''
-      frame.hidden = i === activeIndex
-      frame.style.setProperty('--pad', pad + 'px')
-      frame.style.setProperty('--radius', (radius + pad) + 'px')
-      frame.style.setProperty('--line', (over ? 1.85 : 1.25) / scale + 'px')
-      frame.style.opacity = String(strength * (over ? 1 : 0.72))
+      preview.style.filter = shadow ?
+        `drop-shadow(${shadow.x/units}px ${shadow.y/units}px ${shadow.blur/(2*units)}px rgba(0,0,0,${shadow.strength}))` : ''
+      frame.setAttribute('d', perimeter(hits[i]))
+      frame.style.opacity = String(i === activeIndex ? 0 : strength * opacity * (over ? 1 : 0.72))
       frame.classList.toggle('over', over)
     })
     return animating
   }
   return {
     draw, apply, view, viewport, grip, bounds,
+    get composite() { return flat },
     handleAt: (target: EventTarget | null) => target ? targets.get(target) : undefined,
     get layers() { return planes.map(p => p.texture.layer) },
     hits: (p: Point) => hitsAt(hits, p).map(hit => hit.id),

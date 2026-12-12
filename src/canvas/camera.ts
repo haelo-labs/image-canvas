@@ -42,9 +42,9 @@ export function unproject(m: Projection, point: Point) {
   return { x: (c * e - b * f) / det, y: (a * f - c * d) / det }
 }
 
-export function cssMatrix(m: Projection, bounds: Rect) {
+export function cssMatrix(m: Projection, bounds: Rect, units = 1) {
   const { x, y } = bounds
-  return `matrix3d(${m.a},${m.d},0,${m.g},${m.b},${m.e},0,${m.h},0,0,1,0,${m.a*x+m.b*y+m.c},${m.d*x+m.e*y+m.f},0,${m.g*x+m.h*y+m.i})`
+  return `matrix3d(${m.a*units},${m.d*units},0,${m.g*units},${m.b*units},${m.e*units},0,${m.h*units},0,0,1,0,${m.a*x+m.b*y+m.c},${m.d*x+m.e*y+m.f},0,${m.g*x+m.h*y+m.i})`
 }
 
 export function layout(doc: Size, viewport: Size, camera: Camera, count: number) {
@@ -64,13 +64,23 @@ export function layout(doc: Size, viewport: Size, camera: Camera, count: number)
   const rise = portrait ? 0.69 : 0.335
   const perspective = 1 / (5.6 * unit)
   const fit = Math.min(vw * 0.92 / w, vh * 0.93 / h)
-  const spreadFit = Math.min(vw * 0.94 / (w * Math.cos(maxYaw) + separation * 1.05),
-    vh * 0.97 / (h * Math.cos(maxPitch) + w * Math.sin(maxPitch) * Math.sin(maxYaw) + separation * rise * 1.04))
+  // Fit the projected stack, including the magnification of the near corners.
+  const xs = [], ys = []
+  for (const z of [-separation / 2, separation / 2]) {
+    for (const x of [-w / 2, w / 2]) for (const y of [-h / 2, h / 2]) {
+      const skew = x * Math.sin(maxYaw)
+      const divisor = 1 + (y * Math.sin(maxPitch) - skew * Math.cos(maxPitch) - z) * perspective
+      xs.push((x * Math.cos(maxYaw) - z) / divisor)
+      ys.push((skew * Math.sin(maxPitch) + y * Math.cos(maxPitch) + z * rise) / divisor)
+    }
+  }
+  const left = Math.min(...xs), right = Math.max(...xs), top = Math.min(...ys), bottom = Math.max(...ys)
+  const spreadFit = Math.min(vw * 0.92 / (right - left), vh * 0.92 / (bottom - top))
   const baseScale = mix(fit, spreadFit, open)
   const depth = separation * open * spreadFit / (span * baseScale)
   const scale = baseScale * zoom
-  const centerX = vw / 2 + camera.x + 0.038 * separation * open * scale
-  const centerY = vh / 2 + camera.y - 0.032 * unit * open * scale
+  const centerX = vw / 2 + camera.x - (left + right) * open * scale / 2
+  const centerY = vh / 2 + camera.y - (top + bottom) * open * scale / 2
 
   function plane(index: number): Projection {
     const z = (index - (count - 1) / 2 - travel) * depth

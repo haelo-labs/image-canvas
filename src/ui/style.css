@@ -260,13 +260,23 @@ textarea::placeholder { color: #97979f }
   pointer-events: none;
   will-change: transform;
 }
-.frame, .selection::after {
+.plane-frames {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  fill: none;
+  stroke: #ffffffda;
+  stroke-width: 1.2;
+}
+.plane-frames .over { fill: #ffffff12; stroke: white; stroke-width: 1.85 }
+.selection::after {
   position: absolute;
   inset: calc(-1 * var(--pad));
   border-radius: var(--radius);
-  box-shadow: 0 0 0 var(--line) #ffffffee;
 }
-.frame.over { background: #ffffff12 }
 .plane canvas { display: block; width: 100%; height: 100% }
 .flat-hover { box-shadow: 0 0 0 var(--line) #ffffff85 }
 .workspace:has(.resize-handle:hover) .flat-hover { visibility: hidden }

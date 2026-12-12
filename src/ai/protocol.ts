@@ -16,7 +16,7 @@ export const ratios = [
   '1:8',
   '8:1',
 ] as const
-export const tasks = ['plan', 'image', 'transparent', 'layers', 'svg', 'mask', 'upscale'] as const
+export const tasks = ['plan', 'scene', 'image', 'transparent', 'layers', 'svg', 'mask', 'upscale'] as const
 export type Task = (typeof tasks)[number]
 export type Photo = { data: string; mimeType: 'image/png' | 'image/jpeg' | 'image/webp' }
 export type Asset = { data: string; mimeType: Photo['mimeType'] | 'image/svg+xml' }

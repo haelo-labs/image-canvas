@@ -33,6 +33,7 @@ function setup(t: TestContext, count = 3, reduced = true) {
   const grip = { hidden: true } as HTMLDivElement
   let layers = doc.layers
   const scene: Renderer = {
+    composite: {} as HTMLCanvasElement,
     view: c => layout(doc, size, c, count),
     viewport: () => size, grip,
     bounds: layer => layer,

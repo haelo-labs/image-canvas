@@ -33,6 +33,15 @@ The server sends requests to fixed Google model endpoints. It accepts matching l
 
 Opening a file, dragging, resizing and reordering are local. Submitting an AI prompt or requesting an AI upscale can send images to Google. Calls can include the current composite, target artwork, document and layer names, placement, recent prompts, inferred context, marks and attached references. References stay attached across edits until removed or the document closes. AI requests can be billed even if cancelled. Each generated plate can incur a separate image charge. Review [Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing) and your project quota first.
 
+## Spatial edit
+
+Open an opaque picture and select **Spatial edit** in the top bar. This starts one paid Gemini analysis of a reduced composite. It works directly with a flat photo or a visible layer stack. The browser builds a gray, editable scene with Three.js and WebGL 2. Depth, poses, volume and hidden surfaces are estimates from one view. Small subjects can be missed, objects can intersect, and a model can differ from its subject.
+
+- Drag empty space to orbit, Shift + drag or use the hand to pan, and scroll or pinch to zoom. Reset view returns to the overview.
+- Drag a subject across its horizontal plane. Use the object list to select obscured subjects. The left and right arrow keys move sideways, and the up and down arrows move in depth. Hold Shift for larger steps. Undo and redo work within the scene.
+- Open **Photo view** to check the original framing. The navigation camera has no effect on the output. Going back without rendering discards the moves. The analysis stays in memory for that document version until it leaves the session.
+- **Done & render** sends one paid masked edit with the picture, original-camera guide and placement data. No requests run while navigating or moving objects. The app preserves the original dimensions, clips generated pixels to the padded old and new locations, and normally adds a raster patch. At the layer or memory limit it creates a merged image. Undo restores the previous document in either case.
+
 ## Use the composer
 
 - **Create** — Type a description and press Enter or click the up arrow. Shift + Enter inserts a line break. Ask for a transparent asset, a layered composition or an editable SVG directly. The editor picks a working resolution from the image and task. Include a size or aspect such as `1K` or `16:9` in the prompt if needed. Use **+ → Add references** to supply up to eight images. Click a thumbnail to remove it.
@@ -138,6 +147,7 @@ The manifest declares the document size in pixels. Layers are listed **back to f
 - `src/App.tsx` and `src/ui/` provide the drop target, prompt and controls. The app respects reduced-motion preferences.
 
 - `src/ai/` handles structured intent, scene context, masks, request preparation and validation of returned artwork. `server/gemini.ts` builds allowlisted Google API requests and filters responses.
+- `src/spatial/` reconstructs volumes from structured scene descriptions, projects moves back into the fixed photo camera and prepares the masked image edit.
 - `src/document/svg.ts`, `shadow.ts` and `export.ts` implement local graphics, anchored shadow rendering and serialization.
 
 ## License

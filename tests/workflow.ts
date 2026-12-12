@@ -29,6 +29,19 @@ window.fetch = async (url, init) => {
   if (new Headers(init?.headers).get('X-Canvas-Status')) return Response.json({ configured: true })
   const request: RequestData = JSON.parse(String(init?.body))
   document.querySelector('aside')!.textContent = 'TEST ONLY · simulated responses · ' + ++calls + ' calls'
+  if (request.task === 'scene') {
+    const { fixture } = await import('./fixtures/spatial.ts')
+    return Response.json({ text:JSON.stringify(fixture), assets:[] })
+  }
+  if (request.task === 'mask') {
+    if (request.images.length!==3 || !request.prompt.includes('distanceRatio'))
+      throw new Error('Missing placement guide')
+    const frame = surface(720,540)
+    frame.drawImage(scene.canvas,0,0)
+    frame.fillStyle='#5845b0'
+    frame.fillRect(0,0,720,540)
+    return Response.json({ assets:[await photo(frame.canvas)], text:'' })
+  }
   if (request.task === 'plan')
     return Response.json({
       text: JSON.stringify({ action: request.images.length ? 'layers' : 'image' }),

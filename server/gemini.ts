@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { StringDecoder } from 'node:string_decoder'
 import { Writable } from 'node:stream'
 import { MAX_TOTAL_PIXELS } from '../src/document/manifest.ts'
+import { sceneSchema } from '../src/spatial/model.ts'
 import {
   imageModel,
   planner,
@@ -51,6 +52,7 @@ export function payload(input: RequestData) {
     (ratio !== undefined && !ratios.includes(ratio)) ||
     !['1K', '2K', '4K', '8K'].includes(size) ||
     (size === '8K' && !upscale) ||
+    (task === 'scene' && (images.length !== 1 || ratio || input.size)) ||
     (upscale && (images.length !== 1 || prompt || ratio || size === '1K')) ||
     (mask && (images.length < 2 || images[1].mimeType !== 'image/png' || ratio)) ||
     (['mask', 'layers', 'svg'].includes(task) && size === '4K')
@@ -63,11 +65,11 @@ export function payload(input: RequestData) {
   }))
   if (!upscale) parts.push({ text: prompt })
   const generationConfig =
-    task === 'plan'
+    task === 'plan' || task === 'scene'
       ? {
           thinkingConfig: { thinkingLevel: 'LOW' },
           responseMimeType: 'application/json',
-          responseJsonSchema: planSchema,
+          responseJsonSchema: task === 'scene' ? sceneSchema : planSchema,
         }
       : {
           responseModalities: upscale ? ['IMAGE'] : ['TEXT', 'IMAGE'],
@@ -124,9 +126,10 @@ export function normalize(data: Reply, task: RequestData['task']): Result {
     throw new Failure(422, 'No editable SVG was returned. Try a simpler layout with live text.')
   if (task === 'layers' && assets.length < 2)
     throw new Failure(422, 'Separate background and foreground images were missing. Try naming the objects.')
-  if (task === 'plan' ? !text.trim() : task === 'layers' ? assets.length > 48 : assets.length !== 1)
+  const structured = task === 'plan' || task === 'scene'
+  if (structured ? !text.trim() || assets.length > 0 : task === 'layers' ? assets.length > 48 : assets.length !== 1)
     throw new Failure(502, 'Unexpected number of outputs. Try a single composition.')
-  return { assets, text: text.slice(0, 16000) }
+  return { assets, text: text.slice(0, task === 'scene' ? 64000 : 16000) }
 }
 
 export function googleFailure(status: number) {
@@ -184,7 +187,7 @@ function generate(input: RequestData, key: string, signal: AbortSignal) {
   const body = JSON.stringify(payload(input))
   if (Buffer.byteLength(body) > 20_000_000)
     throw new Failure(413, 'Gemini inline inputs exceed 20 MB. Use smaller images or fewer references.')
-  const model = input.task === 'plan' ? planner : imageModel
+  const model = input.task === 'plan' || input.task === 'scene' ? planner : imageModel
   return new Promise<Result>((resolve, reject) => {
     const req = request(
       {

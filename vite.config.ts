@@ -34,11 +34,21 @@ function localAI(mode: string): Plugin {
 
 export default defineConfig(({ mode }) => ({
   base: './',
+  optimizeDeps: { include: ['three', 'three/addons/controls/OrbitControls.js'] },
   plugins: [react(), localAI(mode), mode === 'portable' && portable],
   build: mode === 'portable' ? {
     outDir: 'offline',
     assetsInlineLimit: 4 * 1024 * 1024,
     modulePreload: false,
+    rollupOptions: { output: { inlineDynamicImports: true } },
     chunkSizeWarningLimit: 4096,
-  } : {},
+  } : {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.endsWith('/three/build/three.core.js')) return 'three-core'
+        },
+      },
+    },
+  },
 }))

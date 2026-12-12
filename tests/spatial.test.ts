@@ -1,0 +1,123 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { Box3, Vector3 } from 'three'
+import { payload, normalize } from '../server/gemini.ts'
+import { changes, constrain, frameBox, projectBox, reconstruct, sceneSchema } from '../src/spatial/model.ts'
+import { spatialPrompt } from '../src/spatial/render.ts'
+import { photoCamera } from '../src/spatial/viewport.ts'
+import { sculpt } from '../src/spatial/geometry.ts'
+import { fixture } from './fixtures/spatial.ts'
+
+const photo = { width: 4284, height: 5712 }
+const scene = reconstruct(JSON.stringify(fixture), photo)
+const origins = scene.objects.map((s) => s.origin)
+const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-6, `${a} vs ${b}`)
+
+test('scene analysis uses exactly one picture, a fixed schema and a text response', () => {
+  const input = {
+    task: 'scene' as const,
+    prompt: 'Spatial scene',
+    images: [{ mimeType: 'image/jpeg' as const, data: 'AAAA' }],
+  }
+  const config = payload(input).generationConfig
+  assert.equal(config.responseJsonSchema, sceneSchema)
+  assert.equal(config.responseMimeType, 'application/json')
+  assert.throws(() => payload({ ...input, images: [] }))
+  assert.throws(() => payload({ ...input, images: [...input.images, ...input.images] }))
+  const text = JSON.stringify(fixture)
+  const reply = { candidates: [{ finishReason: 'STOP', content: { parts: [{ text }] } }] }
+  assert.equal(normalize(reply, 'scene').text, text)
+  assert.throws(() => normalize(reply, 'image'))
+})
+
+test('the locked perspective camera reproduces the measured frame at each depth', () => {
+  for (const size of [photo, { width: 2000, height: 550 }]) {
+    const model = reconstruct(JSON.stringify(fixture), size)
+    const camera = photoCamera(model)
+    model.objects.forEach((s, i) => {
+      const p = s.origin
+      assert.deepEqual(frameBox(projectBox(model, s, p)), fixture.objects[i].box)
+      const foot = new Vector3(p.x, p.y, p.z).project(camera)
+      near(foot.x * 0.5 + 0.5, s.box.x + s.box.width / 2)
+      near(0.5 - foot.y * 0.5, s.box.y + s.box.height)
+    })
+  }
+  assert.ok(origins[0].z > origins[2].z)
+  assert.ok(origins[1].z > origins[3].z)
+  assert.deepEqual(changes(scene, origins), [])
+})
+
+test('dragging changes perspective and location, constrains the shot and describes only moved objects', () => {
+  const s = scene.objects[0]
+  const p = constrain(scene, s, { ...s.origin, x: -0.7, z: s.origin.z * 2 })
+  const moves = changes(scene, [p, ...origins.slice(1)])
+  assert.equal(moves.length, 1)
+  near(moves[0].target.height, s.box.height / 2)
+  near(moves[0].target.width, s.box.width / 2)
+  const prompt = spatialPrompt(moves)
+  assert.match(prompt, /"distanceRatio":2/)
+  assert.match(prompt, /Walker/)
+  assert.doesNotMatch(prompt, /Seated visitor/)
+  for (const x of [-500, 500])
+    for (const z of [-200, 200]) {
+      const c = constrain(scene, s, { x, y: s.origin.y, z })
+      const r = projectBox(scene, s, c)
+      assert.ok(r.x >= -1e-8 && r.x + r.width <= 1.000001 && r.y >= -1e-8 && r.y + r.height <= 1.000001)
+      near(c.y, s.origin.y)
+    }
+})
+
+test('each object has volume, a ground anchor, and at least one selectable solid', () => {
+  const custom = {
+    ...fixture.objects[0],
+    kind: 'custom',
+    parts: [{ shape: 'box', values: [50, 40, 70, 25, 20, 20, 4] }],
+  }
+  const pose = {
+    ...fixture.objects[0],
+    joints: [
+      [50, 92, 50],
+      [23, 81, 50],
+      [75, 81, 50],
+      [15, 63, 40],
+      [73, 69, 34],
+      [1, 52, 60],
+      [82, 59, 61],
+      [37, 49, 44],
+      [63, 49, 45],
+      [40, 28, 47],
+      [60, 26, 52],
+      [25, 4, 50],
+      [61, 4, 52],
+    ],
+  }
+  const objects = [...fixture.objects, custom, pose]
+  const model = reconstruct(JSON.stringify({ ...fixture, objects }), photo)
+  assert.equal(model.objects.length, objects.length)
+  for (const s of model.objects) {
+    const { group } = sculpt(s)
+    const box = new Box3().setFromObject(group, true)
+    const size = box.getSize(new Vector3())
+    near(box.min.y, s.origin.y)
+    near(size.x, s.width)
+    near(size.y, s.height)
+    near(size.z, s.depth)
+    assert.ok(size.z > 0 && group.children[0].children.length > 0)
+  }
+})
+
+test('rejects empty or malformed analysis and limits untrusted geometry', () => {
+  for (const input of [
+    '{}',
+    'invalid',
+    '{"objects":[]}',
+    JSON.stringify({ objects: Array(25).fill(fixture.objects[0]) }),
+  ])
+    assert.throws(() => reconstruct(input, photo))
+  const obj = { ...fixture.objects[2], count: 100000, parts: [{ shape: 'mesh', values: [] }], joints: [{}] }
+  const model = reconstruct(JSON.stringify({ objects: [{}, null, obj] }), photo)
+  assert.equal(model.objects.length, 1)
+  assert.equal(model.objects[0].count, 12)
+  assert.equal(model.objects[0].joints, undefined)
+  assert.deepEqual(model.objects[0].parts, [])
+})

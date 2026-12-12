@@ -56,6 +56,25 @@ test('picking inverts CSS perspective including cropped plane offsets at every d
   }
 })
 
+test('expanded camera fits large portraits and normalized CSS planes keep their projection', () => {
+  const photo = { width: 4284, height: 5712 }
+  for (const viewport of [size, { width: 360, height: 630 }]) {
+    const view = layout(photo, viewport, { ...initialCamera(), open: 1 }, 9)
+    for (let i = 0; i < 9; i++) {
+      const m = view.plane(i)
+      const units = photo.height / 1024
+      const v = cssMatrix(m, { ...photo, x: 0, y: 0 }, units).slice(9, -1).split(',').map(Number)
+      for (const x of [0, photo.width]) for (const y of [0, photo.height]) {
+        const w = v[3]*x/units + v[7]*y/units + v[15]
+        const p = project(m, x, y)
+        near(p.x, (v[0]*x/units + v[4]*y/units + v[12]) / w)
+        near(p.y, (v[1]*x/units + v[5]*y/units + v[13]) / w)
+        assert.ok(p.x > 8 && p.x < viewport.width - 8 && p.y > 8 && p.y < viewport.height - 8)
+      }
+    }
+  }
+})
+
 test('zoom preserves the pointer focal point in both modes and respects limits', () => {
   for (const open of [0, .35, 1]) {
     const camera = { ...initialCamera(), open, x: -11, y: 15 }

@@ -228,7 +228,10 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
   function replace(expected: ImageDocument, next: ImageDocument, target?: string, reveal = false, moved?: string) {
     if (gesture || touches.size || doc !== expected || !edit(next, moved)) return false
     if (target && scene.layers.some(l => l.id === target)) selected = target
-    if (reveal && count > 1) spreadGoal = 1
+    if (reveal && count > 1) {
+      fit()
+      spreadGoal = 1
+    }
     showPicker(null)
     focus()
     return true
@@ -534,7 +537,14 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
   observer.observe(host)
   focus()
   invalidate()
-  return { fit, toggle, select, arrange, position, replace, whenIdle, undo, setBrush, beginSpread: (e: PointerEvent) => down(e, true), destroy() {
+  function collapse() {
+    spreadGoal = null
+    camera.open = 0
+    fit()
+  }
+  return { fit, collapse, toggle, select, arrange, position, replace, whenIdle, undo, setBrush,
+    get composite() { return scene.composite },
+    beginSpread: (e: PointerEvent) => down(e, true), destroy() {
     controller.abort()
     idleListeners.forEach(resolve => resolve())
     observer.disconnect()

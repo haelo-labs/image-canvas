@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from 'react'
-import { Layers, LoaderCircle, Scan, X, Undo2, Redo2, Check, Sparkles } from 'lucide-react'
+import { Box, Layers, LoaderCircle, Scan, X, Undo2, Redo2, Check, Sparkles } from 'lucide-react'
 import { dispose, importFile, type ImportedDocument } from './document/import.ts'
 import type { ImageDocument } from './document/model.ts'
 import { createRenderer, prepare } from './canvas/renderer.ts'
@@ -16,6 +16,8 @@ import { Prompt, type Mark } from './ui/Prompt.tsx'
 import { Help } from './ui/Help.tsx'
 import { LayerPicker } from './ui/LayerPicker.tsx'
 import { LayerOrder } from './ui/LayerOrder.tsx'
+import { SpatialEditor } from './ui/SpatialEditor.tsx'
+import { analyzed } from './spatial/render.ts'
 
 import logo from './assets/mark.svg'
 import thumb from './assets/last-light.webp'
@@ -107,6 +109,7 @@ export default function App() {
   const [progress, setProgress] = useState('')
   const [done, setDone] = useState('')
   const [before, setBefore] = useState(false)
+  const [spatial, setSpatial] = useState(false)
   const [mark, setMark] = useState<Mark>()
   const [brush, setBrush] = useState({ radius: 18, erase: false })
   const [blank, setBlank] = useState(false)
@@ -197,6 +200,7 @@ export default function App() {
 
   useEffect(() => {
     function key(e: KeyboardEvent) {
+      if (spatial) return
       if (e.key === 'Escape' && mark) {
         markArea()
         return
@@ -394,6 +398,7 @@ export default function App() {
   }
 
   function enter(e: DragEvent) {
+    if (spatial) return
     if (!e.dataTransfer.types.includes('Files')) return
     e.preventDefault()
     depth.current++
@@ -401,6 +406,7 @@ export default function App() {
   }
   function drop(e: DragEvent) {
     e.preventDefault()
+    if (spatial) return
     depth.current = 0
     setDragging(false)
     if (e.dataTransfer.files.length !== 1) {
@@ -466,6 +472,23 @@ export default function App() {
                   <Redo2 size={17} />
                 </button>
               )}
+              <button
+                type="button"
+                className="fit spatial-entry"
+                aria-label="Spatial edit"
+                title={!ready ? 'Spatial edit requires a Gemini API key' : analyzed(sessionDoc)
+                  ? 'Open the saved 3D scene' : 'Build a 3D scene with Google · one paid analysis'}
+                disabled={!ready || running || busy || !!mark || !!info?.moving || !!pendingResult.current}
+                onClick={() => {
+                  if (!controller.current || active.current) return
+                  cancel()
+                  setPicker(null)
+                  setSpatial(true)
+                }}
+              >
+                <Box size={16} /><span>Spatial edit</span>
+                {!analyzed(sessionDoc) && <small>AI</small>}
+              </button>
               <button
                 type="button"
                 className="fit"
@@ -625,6 +648,17 @@ export default function App() {
         />
       </div>
       {picker && <LayerPicker picker={picker} choose={(id) => controller.current?.select(id)} />}
+      {spatial && sessionDoc && controller.current && (
+        <SpatialEditor doc={sessionDoc} source={controller.current.composite}
+          close={() => setSpatial(false)}
+          apply={(result) => {
+            setSpatial(false)
+            controller.current?.collapse()
+            controller.current?.select(null)
+            void run(async () => result, sessionDoc)
+          }}
+        />
+      )}
     </main>
   )
 }

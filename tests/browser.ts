@@ -6,7 +6,10 @@ import { generate, photo } from '../src/ai/client.ts'
 import { flatten, surface } from '../src/document/composite.ts'
 import { archive, svgExport } from '../src/document/export.ts'
 import { dispose, importFile } from '../src/document/import.ts'
-import { prepare } from '../src/canvas/renderer.ts'
+import { createRenderer, prepare } from '../src/canvas/renderer.ts'
+import { initialCamera } from '../src/canvas/camera.ts'
+import { analyze, renderSpatial } from '../src/spatial/render.ts'
+import { fixture } from './fixtures/spatial.ts'
 import { openPhoto } from '../src/document/photo.ts'
 import { setLayerPosition } from '../src/document/model.ts'
 import { changeText, openSVG, sanitizeSVG, textStyle } from '../src/document/svg.ts'
@@ -172,6 +175,32 @@ async function run() {
     flat.drawImage(bg.canvas, 0, 0)
     flat.drawImage(fg.canvas, 0, 0)
     const source = { ...initial, layers: [{ ...initial.layers[0], image: await createImageBitmap(flat.canvas) }] }
+    const calls = requests.length
+    fixtures.push({ text:JSON.stringify(fixture),assets:[] })
+    const scene = await analyze(source,flat.canvas,job.signal)
+    const cached = await analyze(source,flat.canvas,job.signal)
+    check(scene === cached && requests.length===calls+1 && requests.at(-1)?.task==='scene',
+      'flat picture builds a 3D scene once per unchanged document')
+    const positions = scene.objects.map(s=>s.origin)
+    let unchanged = false
+    try { await renderSpatial(source,flat.canvas,scene,positions,bg.canvas,job.signal) }
+    catch { unchanged=true }
+    check(unchanged && requests.length===calls+1,'unchanged placement never submits an image request')
+    const changed = surface(512,512)
+    changed.fillStyle='#ff0000'
+    changed.fillRect(0,0,512,512)
+    positions[0]={ ...positions[0],x:0 }
+    fixtures.push({text:'', assets:[await photo(changed.canvas)]})
+    const rendered = await renderSpatial(source,flat.canvas,scene,positions,bg.canvas,job.signal)
+    const change = requests.at(-1)!
+    check(requests.length===calls+2 && change.task==='mask' && change.images.length===3 &&
+      change.images[1].mimeType==='image/png' && change.prompt.includes('Walker'),
+      'one masked image request includes the locked camera guide and moved subject')
+    const composite=flatten(rendered.doc).getContext('2d')!
+    const pixel=(x:number,y:number)=>composite.getImageData(x,y,1,1).data[0]
+    check(rendered.doc.layers[0]===source.layers[0] && pixel(340,350)===255 && pixel(256,350)===255 &&
+      pixel(20,20)===0x9b && pixel(118,151)===0x0c,'both footprints update while the original and unrelated pixels survive')
+    rendered.doc.layers.at(-1)!.image.close()
     fixtures.push(
       { assets: [], text: '{"action":"layers","names":["Paper","Tile"]}' },
       { assets: [background, object], text: '' },
@@ -355,6 +384,17 @@ async function run() {
       check(assets.flat.width === width && assets.flat.height === height && assets.textures.length === 3 &&
         assets.textures.every(t => t.width === width && t.height === height && t.alpha.length === 384 * 512),
         '73 MP of placements render with source-sized textures on the original camera canvas')
+      const host = document.createElement('div')
+      host.style.cssText = 'position:fixed;left:-2000px;width:900px;height:650px'
+      document.body.append(host)
+      const renderer = createRenderer(host, large.doc, assets)
+      renderer.draw({ ...initialCamera(), open: 1 }, null, null, null, null)
+      const paths = host.querySelectorAll<SVGPathElement>('.plane-frames path')
+      check(paths.length === 3 && Array.from(paths).every(p => p.getTotalLength() > 900 && +p.style.opacity > .5)
+        && Array.from(host.querySelectorAll<HTMLElement>('.plane')).every(p => p.offsetHeight === 1024),
+        'all large plates have bounded previews and projected outlines')
+      renderer.destroy()
+      host.remove()
       const reopened = await importFile(new File([await archive(large.doc)], 'layers.zip'))
       check(reopened.layers.length === 3 && reopened.layers[1].width === width && reopened.layers[1].image.width === 384,
         'large layered scene reopens without another generation')

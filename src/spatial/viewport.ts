@@ -1,0 +1,320 @@
+import {
+  Box3,
+  Color,
+  DirectionalLight,
+  GridHelper,
+  HemisphereLight,
+  Mesh,
+  MeshBasicMaterial,
+  MeshStandardMaterial,
+  MOUSE,
+  PCFShadowMap,
+  PerspectiveCamera,
+  Plane,
+  PlaneGeometry,
+  Raycaster,
+  RingGeometry,
+  Scene,
+  TOUCH,
+  Vector2,
+  Vector3,
+  WebGLRenderer,
+} from 'three'
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { surface } from '../document/composite.ts'
+import { sculpt } from './geometry.ts'
+import { constrain, type Position, type Reconstruction } from './model.ts'
+
+export function photoCamera({ focal, aspect, horizon }: Reconstruction) {
+  const camera = new PerspectiveCamera((2 * Math.atan(0.5 / focal) * 180) / Math.PI, aspect, 0.025, 100)
+  camera.setViewOffset(aspect, 1, 0, 0.5 - horizon, aspect, 1)
+  return camera
+}
+
+export function createStudio(canvas: HTMLCanvasElement) {
+  const context = canvas.getContext('webgl2', { antialias: true, alpha: false })
+  if (!context)
+    throw new Error('Spatial editing needs WebGL 2. Enable hardware acceleration or try another browser.')
+  const renderer = new WebGLRenderer({ canvas, context, antialias: true })
+  renderer.shadowMap.enabled = true
+  renderer.shadowMap.type = PCFShadowMap
+  renderer.shadowMap.autoUpdate = false
+  return renderer
+}
+
+export function mountScene(
+  renderer: WebGLRenderer,
+  data: Reconstruction,
+  preview: HTMLCanvasElement,
+  select: (index: number) => void,
+  commit: (index: number, position: Position) => void,
+) {
+  const canvas = renderer.domElement
+  const scene = new Scene()
+  scene.background = new Color(0xe4e4e9)
+  const camera = new PerspectiveCamera(38, 1, 0.02, 500)
+  const locked = photoCamera(data)
+  const controls = new OrbitControls(camera, canvas)
+  controls.minPolarAngle = 0.05
+  controls.maxPolarAngle = Math.PI * 0.494
+  controls.minDistance = 0.45
+  controls.maxDistance = 250
+  controls.zoomToCursor = true
+  const models = data.objects.map(sculpt)
+  const groups = models.map((m) => m.group)
+  scene.add(...groups)
+  const bounds = new Box3().setFromObject(scene)
+  const center = bounds.getCenter(new Vector3())
+  const span = Math.max(2, bounds.getSize(new Vector3()).length())
+  const floor = Math.min(-0.4, bounds.min.y)
+  const ground = new Mesh(
+    new PlaneGeometry(400, 400),
+    new MeshStandardMaterial({
+      color: 0xd9d9dd,
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
+    }),
+  )
+  ground.position.set(0, floor - 0.006, 0)
+  ground.rotation.x = -Math.PI / 2
+  ground.receiveShadow = true
+  const grid = new GridHelper(44, 44, 0x888a9b, 0x888a9b)
+  grid.material.depthWrite = false
+  grid.position.y = floor
+  grid.material.transparent = true
+  grid.material.opacity = 0.21
+  const marker = new Mesh(new RingGeometry(0.94, 1, 80), new MeshBasicMaterial({ color: 0x8170d3 }))
+  marker.rotation.x = -Math.PI / 2
+  marker.visible = false
+  scene.add(marker)
+  const sun = new DirectionalLight(0xfffaf4, 2.12)
+  sun.target.position.copy(center)
+  sun.position.copy(center).add(new Vector3(-6, 11, 5).multiplyScalar(span / 5))
+  sun.castShadow = true
+  const extent = Math.max(11, span)
+  Object.assign(sun.shadow.camera, { left: -extent, right: extent, top: extent, bottom: -extent, far: span * 7 })
+  sun.shadow.camera.updateProjectionMatrix()
+  sun.shadow.mapSize.set(2048, 2048)
+  sun.shadow.normalBias = 0.008
+  sun.shadow.bias = -0.00012
+  const fill = new DirectionalLight(0xe1e7ff, 0.67)
+  fill.position.set(3, 4, -3)
+  scene.add(ground, grid, sun, sun.target, fill, new HemisphereLight(0xffffff, 0xaaa9ba, 1.65))
+
+  let selected = -1,
+    pan = false,
+    frame = 0,
+    dirty = true,
+    frozen = false
+  let drag: { id: number; index: number; plane: Plane; offset: Vector3; original: Vector3 } | null = null
+  const ray = new Raycaster()
+  const controller = new AbortController()
+  const options = { signal: controller.signal, capture: true }
+
+  // The navigation camera is never consulted for the thumbnail or API guide.
+  // Read just the original camera's viewport before redrawing the main view.
+  function capture(target: HTMLCanvasElement, edge: number) {
+    const w = Math.max(1, Math.round(edge * Math.min(1, data.aspect)))
+    const h = Math.max(1, Math.round(edge * Math.min(1, 1 / data.aspect)))
+    if (canvas.width < w || canvas.height < h)
+      renderer.setSize(Math.max(canvas.width, w), Math.max(canvas.height, h), false)
+    target.width = w
+    target.height = h
+    grid.visible = false
+    renderer.setViewport(0, 0, w, h)
+    renderer.render(scene, locked)
+    target.getContext('2d')!.drawImage(canvas, 0, canvas.height - h, w, h, 0, 0, w, h)
+    grid.visible = true
+  }
+  function draw() {
+    frame = 0
+    marker.visible = false
+    if (dirty) {
+      capture(preview, Math.min(480, canvas.width, canvas.height))
+      dirty = false
+    }
+    if (selected >= 0) {
+      const { width, depth } = data.objects[selected]
+      marker.scale.set(Math.max(0.23, width * 0.75), Math.max(0.23, depth * 0.75), 1)
+      marker.position.copy(groups[selected].position)
+      marker.position.y += 0.009
+      marker.visible = true
+    }
+    renderer.setViewport(0, 0, canvas.width, canvas.height)
+    renderer.render(scene, camera)
+  }
+  function invalidate() {
+    if (!frame) frame = requestAnimationFrame(draw)
+  }
+  function update() {
+    renderer.shadowMap.needsUpdate = true
+    dirty = true
+    invalidate()
+  }
+  function reset() {
+    // Fit the actual 3D bounding box along the initial viewing direction.
+    const direction = new Vector3(0.43, 0.36, 1).normalize()
+    camera.position.copy(center).add(direction)
+    camera.lookAt(center)
+    const inverse = camera.quaternion.clone().invert()
+    const tangent = Math.tan((camera.fov * Math.PI) / 360)
+    let distance = 1
+    for (const x of [bounds.min.x, bounds.max.x])
+      for (const y of [bounds.min.y, bounds.max.y])
+        for (const z of [bounds.min.z, bounds.max.z]) {
+          const p = new Vector3(x, y, z).sub(center).applyQuaternion(inverse)
+          distance = Math.max(distance, p.z + Math.max(Math.abs(p.x) / camera.aspect, Math.abs(p.y)) / tangent)
+        }
+    camera.position.copy(center).addScaledVector(direction, distance * 1.14)
+    controls.target.copy(center)
+    controls.update()
+    invalidate()
+  }
+  function resize() {
+    const { clientWidth: w, clientHeight: h } = canvas
+    if (!w || !h) return
+    const ratio = Math.min(devicePixelRatio, 2, 2560 / Math.max(w, h))
+    renderer.setSize(Math.round(w * ratio), Math.round(h * ratio), false)
+    camera.aspect = w / h
+    camera.updateProjectionMatrix()
+    update()
+  }
+  function aim(e: PointerEvent) {
+    const r = canvas.getBoundingClientRect()
+    ray.setFromCamera(
+      new Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2),
+      camera,
+    )
+  }
+  function hit(e: PointerEvent) {
+    aim(e)
+    const result = ray.intersectObjects(groups, true)[0]
+    if (!result) return
+    let node = result.object
+    while (node.parent && node.parent !== scene) node = node.parent
+    return { index: groups.indexOf(node as (typeof groups)[number]), point: result.point }
+  }
+  function down(e: PointerEvent) {
+    if (frozen || drag) return e.stopImmediatePropagation()
+    if (pan || !e.isPrimary || e.button !== 0 || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return
+    const touch = hit(e)
+    if (!touch || touch.index < 0) return
+    e.stopImmediatePropagation()
+    canvas.setPointerCapture(e.pointerId)
+    canvas.focus({ preventScroll: true })
+    const original = groups[touch.index].position.clone()
+    drag = {
+      id: e.pointerId,
+      index: touch.index,
+      original,
+      plane: new Plane(new Vector3(0, 1, 0), -touch.point.y),
+      offset: original.clone().sub(touch.point),
+    }
+    controls.enabled = false
+    canvas.style.cursor = 'grabbing'
+    select(touch.index)
+  }
+  function motion(e: PointerEvent) {
+    if (frozen) return
+    if (!drag) {
+      if (!e.buttons && e.pointerType !== 'touch')
+        canvas.style.cursor = !pan && !e.shiftKey && hit(e) ? 'move' : 'grab'
+      return
+    }
+    if (e.pointerId !== drag.id) return
+    aim(e)
+    const p = ray.ray.intersectPlane(drag.plane, new Vector3())
+    if (!p) return
+    p.add(drag.offset)
+    p.y = drag.original.y
+    groups[drag.index].position.copy(constrain(data, data.objects[drag.index], p))
+    update()
+  }
+  function release(e?: PointerEvent) {
+    if (!drag || (e && e.pointerId !== drag.id)) return
+    const { index, original, id } = drag
+    drag = null
+    controls.enabled = !frozen
+    const p = groups[index].position
+    if (e?.type === 'pointerup' && p.distanceTo(original) > 0.001) commit(index, { x: p.x, y: p.y, z: p.z })
+    else p.copy(original)
+    if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id)
+    canvas.style.cursor = 'grab'
+    update()
+  }
+  function highlight(index: number) {
+    selected = index
+    models.forEach(({ materials }, i) => materials.forEach((m) => m.emissive.setHex(i === selected ? 0x48328b : 0)))
+    update()
+  }
+  function guide() {
+    if (renderer.getContext().isContextLost()) throw new Error('Reopen Spatial edit to restore the 3D view.')
+    const output = surface(1, 1).canvas
+    const current = selected
+    highlight(-1)
+    marker.visible = false
+    try {
+      capture(output, 1024)
+    } finally {
+      highlight(current)
+      resize()
+    }
+    return output
+  }
+  resize()
+  reset()
+  const observer = new ResizeObserver(() => {
+    const aspect = camera.aspect
+    resize()
+    if (Math.abs(camera.aspect / aspect - 1) > 0.05) reset()
+  })
+  observer.observe(canvas)
+  controls.addEventListener('change', invalidate)
+  canvas.addEventListener('pointerdown', down, options)
+  canvas.addEventListener('pointermove', motion, options)
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const)
+    canvas.addEventListener(type, release, options)
+  window.addEventListener('blur', () => release(), options)
+  return {
+    reset,
+    guide,
+    highlight,
+    enlarge() {
+      marker.visible = false
+      capture(preview, 1280)
+      resize()
+      dirty = false
+    },
+    setPositions(positions: Position[]) {
+      release()
+      positions.forEach((p, i) => groups[i].position.copy(p))
+      update()
+    },
+    setPan(enabled: boolean) {
+      pan = enabled
+      controls.mouseButtons.LEFT = pan ? MOUSE.PAN : MOUSE.ROTATE
+      controls.touches.ONE = pan ? TOUCH.PAN : TOUCH.ROTATE
+    },
+    freeze(enabled: boolean) {
+      frozen = enabled
+      if (enabled) release()
+      controls.enabled = !enabled
+    },
+    destroy() {
+      controller.abort()
+      observer.disconnect()
+      cancelAnimationFrame(frame)
+      controls.dispose()
+      sun.shadow.dispose()
+      const seen = new Set()
+      scene.traverse((node) => {
+        if (!(node instanceof Mesh || node instanceof GridHelper)) return
+        if (!seen.has(node.geometry)) node.geometry.dispose()
+        if (!seen.has(node.material)) node.material.dispose()
+        seen.add(node.geometry)
+        seen.add(node.material)
+      })
+    },
+  }
+}

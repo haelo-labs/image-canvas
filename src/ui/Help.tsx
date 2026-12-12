@@ -28,6 +28,8 @@ export function Help() {
           <div><dt>Undo / redo</dt><dd>Ctrl / ⌘ + Z, add Shift to redo</dd></div>
         </dl>
         <p>Click the layers label above the prompt to expand or collapse. Drag the label for precise spacing.</p>
+        <p>Spatial edit sends a reduced picture to Google for one paid estimate of the scene. The gray models approximate objects and hidden surfaces. Drag objects to move them, drag empty space to orbit, Shift + drag to pan, and scroll to zoom.</p>
+        <p>Photo view shows the original camera. Done &amp; render requests a paid image edit. Returning to the image editor discards unrendered moves.</p>
         <p>Use ← and → for spacing, ↑ and ↓ to select, and Shift + ↑ or ↓ to reorder. Esc cancels a drag or clears selection.</p>
         <p>Use + to attach references, mark a region, point to an object or edit selected SVG text. Clear the selected layer in the prompt to target the entire scene.</p>
         <p>Describe what you want in the prompt, including any format, aspect ratio or size. You can ask for separate layers, a transparent asset or an editable SVG.</p>
