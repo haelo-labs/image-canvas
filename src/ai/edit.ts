@@ -28,6 +28,7 @@ export interface Job {
   options: Options
   configured: boolean
   status: (s: string) => void
+  preview?: (target?: string, ratio?: string) => void
   signal: AbortSignal
 }
 
@@ -189,7 +190,9 @@ export async function makeEdit(job: Job): Promise<Change> {
       const source = selected && !['insert', 'extend', 'svg'].includes(action) ? selected.image : doc
       const count = action === 'layers' ? plan.names?.length ?? 6 : active.length
       const size = outputSize(task, prompt, source, count)
-      status(task === 'layers' ? message + ' Each layer is billed separately.' : message)
+      status(message)
+      const single = selected && !['insert', 'extend', 'svg', 'transparent'].includes(action)
+      job.preview?.(single ? selected.id : undefined, !doc || action === 'variation' && !single ? ratio : undefined)
       const images = [...inputs, ...references]
       if (images.length > 14) throw new Error('Remove a reference or edit a smaller group of layers.')
       const result = await generate(

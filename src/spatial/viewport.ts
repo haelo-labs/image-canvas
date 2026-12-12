@@ -20,6 +20,7 @@ import {
   Vector3,
   WebGLRenderer,
 } from 'three'
+export { loadingScene } from './loading.ts'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { surface } from '../document/composite.ts'
 import { sculpt } from './geometry.ts'
@@ -78,12 +79,7 @@ export function mountScene(
   scene.add(...groups)
   const bounds = new Box3().setFromObject(scene)
   const center = bounds.getCenter(new Vector3())
-  const original: Framing = {
-    eye: { x: 0, y: 0, z: 0 },
-    target: { x: 0, y: 0, z: center.z },
-    focal: data.focal,
-    horizon: data.horizon,
-  }
+  const original = data.original
   let horizon = original.horizon
   let composing = false
   const span = Math.max(2, bounds.getSize(new Vector3()).length())
@@ -306,7 +302,7 @@ export function mountScene(
     highlight(-1)
     marker.visible = false
     try {
-      capture(output, 1024)
+      capture(output, 1280)
     } finally {
       highlight(current)
       resize()

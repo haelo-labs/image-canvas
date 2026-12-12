@@ -10,8 +10,9 @@ import {
   reconstruct,
   reconstructPrompt,
   sceneSchema,
+  shotProjection,
 } from '../src/spatial/model.ts'
-import { renderFrame, spatialPrompt } from '../src/spatial/render.ts'
+import { reframePrompt, renderFrame, spatialPrompt } from '../src/spatial/render.ts'
 import { photoCamera } from '../src/spatial/viewport.ts'
 import { sculpt } from '../src/spatial/geometry.ts'
 import { fixture } from './fixtures/spatial.ts'
@@ -82,7 +83,7 @@ test('dragging changes perspective and location, constrains the shot and describ
   assert.equal(moves[0].action, 'move')
   near(moves[0].target.height, s.box.height / 2)
   near(moves[0].target.width, s.box.width / 2)
-  const prompt = spatialPrompt(moves)
+  const prompt = spatialPrompt(scene, moves)
   assert.match(prompt, /"distanceRatio":2/)
   assert.match(prompt, /Walker/)
   assert.doesNotMatch(prompt, /Seated visitor/)
@@ -153,18 +154,54 @@ test('rejects empty or malformed analysis and limits untrusted geometry', () => 
 test('removed objects use only their original footprint alongside moved subjects', () => {
   const positions = [null, { ...origins[1], x: 0.1 }, ...origins.slice(2)]
   const edits = changes(scene, positions)
-  assert.deepEqual(edits.map(e => e.action), ['remove', 'move'])
-  const prompt = spatialPrompt(edits)
-  const actions = JSON.parse(prompt.split('\n').at(-1)!)
-  assert.deepEqual(actions[0], { action: 'remove', subject: scene.objects[0].name, from: fixture.objects[0].box })
+  assert.deepEqual(
+    edits.map((e) => e.action),
+    ['remove', 'move'],
+  )
+  const prompt = spatialPrompt(scene, edits)
+  const { subjects: actions } = JSON.parse(prompt.split('\n').at(-1)!)
+  assert.equal(actions[0].action, 'remove')
+  assert.equal(actions[0].subject, scene.objects[0].name)
+  assert.deepEqual(actions[0].from, fixture.objects[0].box)
+  assert.equal(actions[0].finalAnchor, undefined)
+  assert.equal(actions[0].to, undefined)
   assert.ok(actions[1].to)
+})
+
+test('locked and reframed shots share stable subject IDs and the same starting camera and world anchors', () => {
+  const positions = [null, { ...origins[1], x: 0.1, z: -6 }, ...origins.slice(2)]
+  const padded = renderFrame({ width: 720, height: 540 })
+  const frame = { ...scene.original, eye: { x: -1, y: 0, z: 0 } }
+  const locked = JSON.parse(spatialPrompt(scene, changes(scene, positions), padded.box).split('\n').at(-1)!)
+  const moved = JSON.parse(reframePrompt(scene, positions, frame).split('\n').at(-1)!)
+  assert.deepEqual(locked.photoArea, [4, 11, 996, 989])
+  assert.deepEqual(locked.original, moved.original)
+  assert.deepEqual(moved.original.eye, { x: 0, y: 0, z: 0 })
+  assert.deepEqual(moved.camera.eye, frame.eye)
+  for (const i of [0, 1]) {
+    const before = locked.subjects[i],
+      after = moved.subjects[i]
+    assert.equal(before.id, after.id)
+    assert.deepEqual(before.originalAnchor, after.originalAnchor)
+    assert.ok(Math.abs(before.originalAnchor.x - origins[i].x) < 0.0001)
+    assert.deepEqual(before.finalAnchor, after.finalAnchor)
+  }
+  assert.equal(moved.subjects[1].finalAnchor.x, 0.1)
+  assert.equal(moved.subjects[1].finalAnchor.z, -6)
 })
 
 test('camera requests share an aligned frame and translate coordinates into padding', () => {
   const portrait = renderFrame(photo)
   assert.deepEqual(portrait.size, { width: 1536, height: 2048 })
   assert.deepEqual([portrait.x, portrait.y], [0, 0])
-  for (const [width, height] of [[5712, 4284], [720, 540], [101, 800], [8192, 1024], [512, 512], [37, 37]]) {
+  for (const [width, height] of [
+    [5712, 4284],
+    [720, 540],
+    [101, 800],
+    [8192, 1024],
+    [512, 512],
+    [37, 37],
+  ]) {
     const frame = renderFrame({ width, height })
     for (const edge of [frame.width, frame.height]) assert(edge >= 512 && edge <= 2048 && edge % 32 === 0)
     assert(frame.x >= 0 && frame.y >= 0)
@@ -172,4 +209,39 @@ test('camera requests share an aligned frame and translate coordinates into padd
   }
   const odd = renderFrame({ width: 720, height: 540 })
   assert.deepEqual(odd.box({ x: 0, y: 0, width: 1, height: 1 }), [4, 11, 996, 989])
+})
+
+test('reframed coordinates match the live camera on both sides, with pan and an off-center horizon', () => {
+  for (const x of [-2, 2]) {
+    const frame = {
+      eye: { x, y: 1.1, z: 0.4 },
+      target: { x: 0.15, y: -0.6, z: -5 },
+      horizon: 0.41,
+      focal: 1.12,
+    }
+    const camera = photoCamera({ ...scene, ...frame })
+    camera.position.copy(frame.eye)
+    camera.lookAt(new Vector3().copy(frame.target))
+    camera.updateMatrixWorld()
+    const projection = shotProjection(frame, scene.aspect)
+    assert.equal(Math.sign(projection.azimuth), Math.sign(x))
+    for (const p of origins) {
+      const expected = new Vector3().copy(p).project(camera)
+      const actual = projection.project(p)!
+      near(actual.x, 0.5 + expected.x / 2)
+      near(actual.y, 0.5 - expected.y / 2)
+    }
+    const positions = [null, { ...origins[1], x: -0.2 }, ...origins.slice(2)]
+    const prompt = reframePrompt(scene, positions, frame)
+    assert.match(prompt, x < 0 ? /camera is on the LEFT/ : /camera is on the RIGHT/)
+    const { subjects, leftToRight } = JSON.parse(prompt.split('\n').at(-1)!)
+    assert.ok(leftToRight.includes(subjects[2].subject))
+    assert.ok(!leftToRight.includes(subjects[0].subject))
+    assert.equal(subjects[0].action, 'remove')
+    assert.equal(subjects[0].finalBox, undefined)
+    assert.equal(subjects[1].action, 'move')
+    assert.equal(subjects[2].action, 'keep in world')
+    assert.ok(Array.isArray(subjects[2].finalBox))
+    assert.ok(subjects[1].depth < subjects[2].depth)
+  }
 })

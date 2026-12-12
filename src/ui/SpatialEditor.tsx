@@ -1,14 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import {
   ArrowLeft,
-  ArrowUpRight,
   Box,
   Camera,
   Check,
   ChevronDown,
   Frame,
   Hand,
-  LoaderCircle,
   LockKeyhole,
   Maximize2,
   Orbit,
@@ -18,7 +16,7 @@ import {
   Undo2,
   X,
 } from 'lucide-react'
-import { discard, type Change } from '../ai/edit.ts'
+import type { Change } from '../ai/edit.ts'
 import type { ImageDocument } from '../document/model.ts'
 import { DiscardDialog } from './DiscardDialog.tsx'
 import {
@@ -30,7 +28,7 @@ import {
   type Position,
   type Reconstruction,
 } from '../spatial/model.ts'
-import { analyze, renderSpatial } from '../spatial/render.ts'
+import { analyze, analyzed, renderSpatial } from '../spatial/render.ts'
 import type { mountScene, createStudio } from '../spatial/viewport.ts'
 import './spatial.css'
 
@@ -38,7 +36,10 @@ type Props = {
   doc: ImageDocument
   source: HTMLCanvasElement
   close: () => void
-  apply: (result: Change) => void
+  apply: (
+    work: (signal: AbortSignal, status: (s: string) => void) => Promise<Change>,
+    description: string,
+  ) => Promise<boolean>
 }
 type Snapshot = { positions: Placements; framing: Framing | null }
 type History = { past: Snapshot[]; present: Snapshot; future: Snapshot[] }
@@ -49,7 +50,6 @@ export function SpatialEditor({ doc, source, close, apply }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const preview = useRef<HTMLCanvasElement>(null)
   const view = useRef<ReturnType<typeof mountScene> | null>(null)
-  const pending = useRef<AbortController | null>(null)
   const [model, setModel] = useState<Reconstruction>()
   const [attempt, setAttempt] = useState(0)
   const [selected, select] = useState(-1)
@@ -120,12 +120,17 @@ export function SpatialEditor({ doc, source, close, apply }: Props) {
       { signal: job.signal },
     )
     let renderer: ReturnType<typeof createStudio> | undefined
+    let finishLoading: (() => void) | undefined
     async function open() {
-      const { createStudio, mountScene } = await import('../spatial/viewport.ts')
+      const { createStudio, mountScene, loadingScene } = await import('../spatial/viewport.ts')
       job.signal.throwIfAborted()
       // Verify a usable 3D context before paying for scene analysis.
       renderer = createStudio(canvas.current!)
-      const data = await analyze(doc, source, job.signal)
+      if (!analyzed(doc)) finishLoading = loadingScene(renderer)
+      const data = await analyze(doc, source, job.signal).finally(() => {
+        finishLoading?.()
+        finishLoading = undefined
+      })
       job.signal.throwIfAborted()
       view.current = mountScene(renderer, data, preview.current!, select, place)
       setHistory({ past: [], present: { positions: data.objects.map((s) => s.origin), framing: null }, future: [] })
@@ -137,7 +142,8 @@ export function SpatialEditor({ doc, source, close, apply }: Props) {
     })
     return () => {
       job.abort()
-      pending.current?.abort()
+      finishLoading?.()
+      finishLoading = undefined
       view.current?.destroy()
       view.current = null
       renderer?.dispose()
@@ -194,31 +200,29 @@ export function SpatialEditor({ doc, source, close, apply }: Props) {
     const z = p.z + (e.key === 'ArrowDown' ? step : e.key === 'ArrowUp' ? -step : 0)
     place(selected, constrain(model, subject, { x, y: p.y, z }))
   }
-  function stop() {
-    pending.current?.abort()
-    pending.current = null
-    setRendering(false)
-  }
   async function render() {
-    if (!model || !view.current || !changed || composing || inspect || pending.current) return
-    const job = new AbortController()
-    pending.current = job
+    if (!model || !view.current || !changed || composing || inspect || rendering) return
     setError('')
-    setInspect(false)
-    setRendering(true)
+    const edits = changes(model, positions)
+    const summary = [
+      ...(framing ? ['Reframe photo'] : []),
+      ...edits.map((e) => (e.action === 'move' ? 'Move ' : 'Remove ') + e.object.name),
+    ].join(' · ')
     try {
       const guide = view.current.guide()
-      const result = await renderSpatial(doc, source, model, positions, guide, job.signal, framing)
-      if (job.signal.aborted) discard(result.doc, doc)
-      else apply(result)
+      setRendering(true)
+      dialog.current?.close()
+      const applied = await apply((signal, status) => {
+        status(framing ? 'Rendering the new viewpoint…' : 'Rendering the scene…')
+        return renderSpatial(doc, source, model, positions, guide, signal, framing)
+      }, summary)
+      if (applied) return
     } catch (e) {
-      if (!job.signal.aborted) setError(message(e))
-    } finally {
-      if (pending.current === job) {
-        pending.current = null
-        setRendering(false)
-      }
+      setError(message(e))
     }
+    setRendering(false)
+    dialog.current?.showModal()
+    canvas.current?.focus({ preventScroll: true })
   }
   return (
     <dialog
@@ -230,7 +234,6 @@ export function SpatialEditor({ doc, source, close, apply }: Props) {
         e.preventDefault()
         if (composing) endFrame(false)
         else if (inspect) setInspect(false)
-        else if (rendering) stop()
         else requestClose()
       }}
     >
@@ -240,7 +243,7 @@ export function SpatialEditor({ doc, source, close, apply }: Props) {
         tabIndex={0}
         role="application"
         aria-label="3D scene"
-        style={{ visibility: model ? 'visible' : 'hidden' }}
+        style={{ visibility: error && !model ? 'hidden' : 'visible' }}
       />
       {composing ? (
         <div className="studio-top studio-framing">
@@ -268,22 +271,14 @@ export function SpatialEditor({ doc, source, close, apply }: Props) {
           <div className="studio-title">
             <Box size={18} /> Spatial edit <span>Estimated 3D</span>
           </div>
-          {rendering ? (
-            <button className="studio-done" onClick={stop}>
-              Stop
-            </button>
-          ) : (
-            <button
-              className="studio-done"
-              disabled={!changed || inspect}
-              onClick={render}
-              title={
-                changed ? 'Render the photo with one paid AI edit' : 'Move or remove an object, or reframe the photo'
-              }
-            >
-              <Check size={16} /> Done &amp; render
-            </button>
-          )}
+          <button
+            className="studio-done"
+            disabled={!changed || inspect}
+            onClick={render}
+            title={changed ? 'Render from the photo camera' : 'Move or remove an object, or reframe the photo'}
+          >
+            <Check size={16} /> Done &amp; render
+          </button>
         </div>
       )}
       {!model && (
@@ -297,12 +292,11 @@ export function SpatialEditor({ doc, source, close, apply }: Props) {
                   setAttempt((a) => a + 1)
                 }}
               >
-                Retry · may cost
+                Retry
               </button>
             </>
           ) : (
             <>
-              <LoaderCircle className="studio-spinner" size={25} />
               Building your 3D scene
               <small>Estimating shapes and depth from your picture…</small>
               <button onClick={close}>Cancel</button>
@@ -362,121 +356,101 @@ export function SpatialEditor({ doc, source, close, apply }: Props) {
               </button>
             </div>
           )}
-          {rendering ? (
-            <div className="studio-tools" role="status">
-              <LoaderCircle className="studio-spinner" size={19} /> Rendering from the photo camera…
-            </div>
-          ) : (
-            !inspect && (
-              <>
-                <div className="studio-tools" role="group" aria-label="Spatial controls">
-                  <button
-                    aria-pressed={!pan}
-                    onClick={() => setPan(false)}
-                    aria-label="Orbit"
-                    title="Drag empty space to orbit"
-                  >
-                    <Orbit size={19} />
-                  </button>
-                  <button
-                    aria-pressed={pan}
-                    onClick={() => setPan(true)}
-                    aria-label="Pan"
-                    title="Pan · Shift + drag"
-                  >
-                    <Hand size={18} />
-                  </button>
-                  {composing ? (
-                    <>
-                      <i />
-                      <button className="studio-tool-label" onClick={() => view.current?.useWorkspaceView()}>
-                        Use 3D view
-                      </button>
-                      <button className="studio-tool-label" onClick={() => view.current?.setFraming(null)}>
-                        Original
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <button onClick={() => view.current?.reset()} aria-label="Reset view" title="Reset view">
-                        <Scan size={18} />
-                      </button>
-                      <i />
-                      <label className="studio-pick">
-                        <span>{subject?.name ?? positions.filter(Boolean).length + ' objects'}</span>
-                        <ChevronDown size={14} />
-                        <select
-                          aria-label="Select object"
-                          value={selected}
-                          onChange={(e) => {
-                            select(Number(e.target.value))
-                            setPan(false)
-                            canvas.current?.focus({ preventScroll: true })
-                          }}
-                        >
-                          <option value={-1}>All objects</option>
-                          {model.objects.map(
-                            (s, i) =>
-                              positions[i] && (
-                                <option value={i} key={i}>
-                                  {s.name}
-                                </option>
-                              ),
-                          )}
-                        </select>
-                      </label>
-                      {subject && (
-                        <button title="Remove object · Backspace" aria-label="Remove object" onClick={removeSubject}>
-                          <Trash2 size={16} />
-                        </button>
-                      )}
-                      <i />
-                      <button
-                        disabled={!past.length}
-                        onClick={() => undo()}
-                        aria-label="Undo spatial edit"
-                        title="Undo spatial edit"
+          {!inspect && (
+            <>
+              <div className="studio-tools" role="group" aria-label="Spatial controls">
+                <button
+                  aria-pressed={!pan}
+                  onClick={() => setPan(false)}
+                  aria-label="Orbit"
+                  title="Drag empty space to orbit"
+                >
+                  <Orbit size={19} />
+                </button>
+                <button aria-pressed={pan} onClick={() => setPan(true)} aria-label="Pan" title="Pan · Shift + drag">
+                  <Hand size={18} />
+                </button>
+                {composing ? (
+                  <>
+                    <i />
+                    <button className="studio-tool-label" onClick={() => view.current?.useWorkspaceView()}>
+                      Use 3D view
+                    </button>
+                    <button className="studio-tool-label" onClick={() => view.current?.setFraming(null)}>
+                      Original
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button onClick={() => view.current?.reset()} aria-label="Reset view" title="Reset view">
+                      <Scan size={18} />
+                    </button>
+                    <i />
+                    <label className="studio-pick">
+                      <span>{subject?.name ?? positions.filter(Boolean).length + ' objects'}</span>
+                      <ChevronDown size={14} />
+                      <select
+                        aria-label="Select object"
+                        value={selected}
+                        onChange={(e) => {
+                          select(Number(e.target.value))
+                          setPan(false)
+                          canvas.current?.focus({ preventScroll: true })
+                        }}
                       >
-                        <Undo2 size={17} />
+                        <option value={-1}>All objects</option>
+                        {model.objects.map(
+                          (s, i) =>
+                            positions[i] && (
+                              <option value={i} key={i}>
+                                {s.name}
+                              </option>
+                            ),
+                        )}
+                      </select>
+                    </label>
+                    {subject && (
+                      <button title="Remove object · Backspace" aria-label="Remove object" onClick={removeSubject}>
+                        <Trash2 size={16} />
                       </button>
-                      <button
-                        disabled={!future.length}
-                        onClick={() => undo(true)}
-                        aria-label="Redo spatial edit"
-                        title="Redo spatial edit"
-                      >
-                        <Redo2 size={17} />
-                      </button>
-                    </>
-                  )}
-                </div>
-                <div className="studio-instructions">
-                  {composing
-                    ? pan
-                      ? 'Drag to pan · Scroll or pinch to zoom'
-                      : 'Drag to orbit · Shift + drag to pan · Scroll or pinch to zoom'
-                    : pan
-                      ? 'Drag to pan · Scroll to zoom'
-                      : subject
-                        ? 'Drag to move · ↑ ↓ change depth · Backspace to remove'
-                        : 'Drag an object to move · Drag empty space to orbit'}
-                  {!composing && (
-                    <span>
-                      {changed ? (
-                        <>
-                          <ArrowUpRight size={13} />{' '}
-                          {framing ? 'Full photo render · one paid edit' : 'Render sends one paid AI edit'}
-                        </>
-                      ) : (
-                        <>
-                          <Camera size={13} /> Photo framing locked
-                        </>
-                      )}
-                    </span>
-                  )}
-                </div>
-              </>
-            )
+                    )}
+                    <i />
+                    <button
+                      disabled={!past.length}
+                      onClick={() => undo()}
+                      aria-label="Undo spatial edit"
+                      title="Undo spatial edit"
+                    >
+                      <Undo2 size={17} />
+                    </button>
+                    <button
+                      disabled={!future.length}
+                      onClick={() => undo(true)}
+                      aria-label="Redo spatial edit"
+                      title="Redo spatial edit"
+                    >
+                      <Redo2 size={17} />
+                    </button>
+                  </>
+                )}
+              </div>
+              <div className="studio-instructions">
+                {composing
+                  ? pan
+                    ? 'Drag to pan · Scroll or pinch to zoom'
+                    : 'Drag to orbit · Shift + drag to pan · Scroll or pinch to zoom'
+                  : pan
+                    ? 'Drag to pan · Scroll to zoom'
+                    : subject
+                      ? 'Drag to move · ↑ ↓ change depth · Backspace to remove'
+                      : 'Drag an object to move · Drag empty space to orbit'}
+                {!composing && (
+                  <span>
+                    <Camera size={13} /> {framing ? 'New framing locked' : 'Photo framing locked'}
+                  </span>
+                )}
+              </div>
+            </>
           )}
         </div>
       )}

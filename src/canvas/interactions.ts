@@ -1,4 +1,3 @@
-import { matchLighting } from '../document/lighting.ts'
 import type { ImageDocument, Layer, LayerPosition, Point, Rect } from '../document/model.ts'
 import { reorder, setLayerPosition } from '../document/model.ts'
 import { changeOpening, clamp, draggedIndex, initialCamera, unproject, zoomAt } from './camera.ts'
@@ -47,7 +46,11 @@ const middle = (a: Point, b: Point) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2
 
 export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: ImageDocument,
   onChange: (doc: ImageDocument, previous: ImageDocument, moved?: string) => void, onInfo: (info: ViewInfo) => void,
-  showPicker: (picker: Picker | null) => void = () => {}) {
+  showPicker: (picker: Picker | null) => void = () => {},
+  settle?: (current: ImageDocument, changes: Map<string, ImageDocument>, bounds: Renderer['bounds']) => void) {
+  // Coalesce all releases until selection leaves the layer or the stack closes.
+  const placements = new Map<string, ImageDocument>()
+  let wasExpanded = false
   let doc = original
   let camera = initialCamera()
   let count = scene.layers.length
@@ -108,6 +111,19 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
     }
     const key = JSON.stringify(info)
     if (lastInfo !== key) { onInfo(info); lastInfo = key }
+    const closed = wasExpanded && !info.expanded
+    wasExpanded = info.expanded
+    if (placements.size && !info.expanded && !spreadGoal && !gesture && !touches.size && !brush) {
+      const completed = new Map<string, ImageDocument>()
+      for (const [id, base] of placements) {
+        if (id === selected && !closed) continue
+        placements.delete(id)
+        const a = base.layers.find(l => l.id === id), b = doc.layers.find(l => l.id === id)
+        if (a && b && a.image === b.image && (a.x !== b.x || a.y !== b.y || a.width !== b.width ||
+            a.height !== b.height || base.layers.indexOf(a) !== doc.layers.indexOf(b))) completed.set(id, base)
+      }
+      if (completed.size) settle?.(doc, completed, scene.bounds)
+    }
     if (animating || camera.travel !== travelGoal || spreadGoal !== null) invalidate()
   }
   function invalidate() {
@@ -180,6 +196,7 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
         pixels += image.width * image.height
       }
     }
+    include(original)
     include(doc)
     for (const history of [future, past]) {
       for (let i = history.length - 1; i >= 0; i--) {
@@ -207,16 +224,33 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
     if (count < 2) { spreadGoal = null; camera.open = camera.travel = travelGoal = 0 }
     else if (previous.layers.length !== next.layers.length) camera.travel = travelGoal = 0
     if (previous.width !== next.width || previous.height !== next.height) fit()
+    if (!moved) placements.clear()
+    else if (settle && count > 1 && !placements.has(moved)) placements.set(moved, previous)
     onChange(doc, previous, moved)
     invalidate()
     return true
   }
   function edit(next: ImageDocument, moved?: string) {
-    if (moved && scene.layers.some(l => l.id === moved)) next = matchLighting(doc, next, moved, scene.bounds)
     if (!apply(next, past, moved)) return false
     future.length = 0
     collect()
     return true
+  }
+  // The lighting pass belongs to the manual placement, never a second undo.
+  function finishPlacement(base: ImageDocument, next: ImageDocument) {
+    if (doc !== base || gesture || touches.size) return false
+    if (next === base) return true
+    if (!scene.apply(next)) return false
+    doc = next
+    onChange(doc, base)
+    invalidate()
+    return true
+  }
+  function viewBox() {
+    if (camera.open) return
+    const { scale, plane } = scene.view(camera)
+    const { c, f } = plane(0)
+    return { x: c, y: f, width: doc.width * scale, height: doc.height * scale }
   }
   function undo(redo = false) {
     if (gesture || touches.size) return
@@ -548,7 +582,7 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
     camera.open = 0
     fit()
   }
-  return { fit, collapse, toggle, select, arrange, position, replace, whenIdle, undo, setBrush,
+  return { fit, collapse, viewBox, finishPlacement, get original() { return original }, toggle, select, arrange, position, replace, whenIdle, undo, setBrush,
     get composite() { return scene.composite },
     beginSpread: (e: PointerEvent) => down(e, true), destroy() {
     controller.abort()

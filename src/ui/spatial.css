@@ -1,5 +1,4 @@
 .spatial-entry { white-space: nowrap }
-.spatial-entry small { font-weight: 600; color: #cec5ff; font-size: 10px }
 .spatial-entry:disabled { opacity: .48 }
 dialog.studio {
   position: fixed;
@@ -45,8 +44,9 @@ dialog.studio {
 }
 .studio-state small { font-size: 13px; color: #565662; font-weight: 410 }
 .studio-state button { margin-top: 12px; font-size: 13px }
-.studio-spinner { animation: studio-spin 1.15s linear infinite }
-@keyframes studio-spin { to { rotate: 360deg } }
+.studio-state[role=status] { top:auto; bottom:max(5vh,22px); translate:-50% 0; gap:6px; text-shadow:0 1px 5px #fff }
+.studio-state[role=status] button { margin-top:10px }
+.studio-back:disabled { opacity:.5 }
 .studio-bottom { bottom: max(23px,env(safe-area-inset-bottom)); width: min(96vw, 630px); pointer-events: none }
 .studio-tools, .studio-alert {
   display: flex; align-items: center; gap: 4px; max-width: 100%; border-radius: 32px;
@@ -103,7 +103,7 @@ dialog.studio {
   .studio-tools button { width: 33px; height: 33px }
 }
 @media (max-width: 465px) {
-  .spatial-entry small, .studio-title .lucide { display: none }
+  .studio-title .lucide { display: none }
   .studio-top .studio-done { padding: 0 12px; font-size: 12px }
   .studio-instructions { font-size: 11px }
   .studio-photo canvas { max-width: 92px; max-height: 104px }

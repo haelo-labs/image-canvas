@@ -29,14 +29,14 @@ export function Help() {
           <div><dt>Undo / redo</dt><dd>Ctrl / ⌘ + Z, add Shift to redo</dd></div>
         </dl>
         <p>Click the layers label above the prompt to expand or collapse. Drag the label for precise spacing.</p>
-        <p>Spatial edit sends a smaller copy of your picture to the AI service for one paid scene analysis. The gray models approximate objects and hidden surfaces. Drag objects to move them, drag empty space to orbit, Shift + drag to pan, and scroll to zoom.</p>
+        <p>Spatial edit sends a smaller copy of your picture to the AI service for scene analysis. The gray models approximate objects and hidden surfaces. Drag objects to move them, drag empty space to orbit, Shift + drag to pan, and scroll to zoom.</p>
         <p>Photo view shows the composition for your render. Choose <strong>Reframe</strong> to adjust the camera, then <strong>Set frame</strong>. Select <strong>Use 3D view</strong> to copy your current angle or <strong>Original</strong> to restore the photo camera.</p>
-        <p>Done &amp; render sends one paid edit. Reframing renders the whole photo as one layer. Undo restores the previous layers.</p>
+        <p>Done &amp; render returns to the canvas to apply your changes. Reframing renders the whole photo as one layer. Undo restores the previous layers.</p>
         <p>Use ← and → for spacing, ↑ and ↓ to select, and Shift + ↑ or ↓ to reorder. Esc cancels a drag or clears selection.</p>
         <p>Use + to attach references, mark a region, point to an object or edit selected SVG text. Clear the selected layer in the prompt to target the entire scene.</p>
         <p>Describe what you want in the prompt, including any format, aspect ratio or size. You can ask for separate layers, a transparent asset or an editable SVG.</p>
-        <p>Dragging, resizing and reordering stay local. Objects pick up a subtle color and light adjustment from their surroundings. Ask for a scene edit to add new shadows or reflections.</p>
-        <p>AI requests send relevant images, instructions and context to an external service. Each generated layer can be billed, even if a request is cancelled.</p>
+        <p>Finish a move or resize by deselecting the layer. Collapse the stack after reordering. The editor then estimates lighting and shadows locally. Hold Show original to compare with the first image.</p>
+        <p>AI requests send relevant images, instructions and context to an external service.</p>
         <p>Undo to compare the previous version and redo to restore. Export a layered ZIP before choosing Start fresh or opening another document.</p>
       </div>
     </dialog>

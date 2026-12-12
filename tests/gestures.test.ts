@@ -48,7 +48,9 @@ function setup(t: TestContext, count = 3, reduced = true) {
     },
     destroy() {}, apply(next) { layers = [...next.layers]; return true },
   }
-  const editor = bindCanvas(host, scene, doc, d => state.edits.push(d), info => state.info = info, picker => state.picker = picker)
+  const batches: { doc: ImageDocument; changes: Map<string, ImageDocument> }[] = []
+  const editor = bindCanvas(host, scene, doc, d => state.edits.push(d), info => state.info = info,
+    picker => state.picker = picker, (doc, changes) => batches.push({ doc, changes }))
   t.after(() => {
     editor.destroy()
     for (const key of Object.keys(runtime)) Reflect.deleteProperty(globalThis, key)
@@ -78,7 +80,7 @@ function setup(t: TestContext, count = 3, reduced = true) {
     return { clientX: p.x, clientY: p.y }
   }
   flush()
-  return { state, editor, send, click, at, flush }
+  return { state, editor, send, click, at, flush, batches }
 }
 
 test('click, cycle and context menu use the same ordered hit list, dragging through a hole pans', t => {
@@ -512,4 +514,64 @@ test('Backspace removes only a selected layer, supports undo and protects the la
   editor.select('b')
   assert.ok(send('keydown', { key: 'Delete' }).defaultPrevented)
   assert.equal(state.info.count, 1)
+})
+
+test('moves and resizes wait for deselection and share the last placement undo step', t => {
+  const { editor, flush, batches, state } = setup(t)
+  const original = editor.original
+  editor.select('b')
+  editor.position('b', { x: 40 })
+  flush()
+  editor.position('b', { width: 700 })
+  flush()
+  assert.equal(batches.length, 0)
+  editor.select('a')
+  flush()
+  assert.equal(batches.length, 1)
+  const { doc, changes } = batches[0]
+  assert.equal(changes.get('b'), original)
+  assert.equal(doc.layers[1].width, 700)
+  const finished = { ...doc, name: 'relit' }
+  assert.ok(editor.finishPlacement(doc, finished))
+  assert.ok(!editor.finishPlacement(doc, finished))
+  editor.undo()
+  flush()
+  assert.equal(state.edits.at(-1)?.layers[1].width, 1000)
+  editor.undo(true)
+  flush()
+  assert.equal(state.edits.at(-1), finished)
+  assert.equal(editor.original, original)
+  assert.equal(batches.length, 1)
+})
+
+test('depth changes wait for collapse, even with the layer still selected', t => {
+  const { editor, flush, batches } = setup(t)
+  editor.toggle()
+  editor.select('b')
+  flush()
+  editor.arrange(2)
+  flush()
+  assert.equal(batches.length, 0)
+  editor.toggle()
+  flush()
+  assert.equal(batches.length, 1)
+  assert.equal(batches[0].doc.layers[2].id, 'b')
+  editor.select(null)
+  flush()
+  assert.equal(batches.length, 1)
+})
+
+test('reversed and undone placements do not start a lighting pass', t => {
+  const { editor, flush, batches } = setup(t)
+  editor.select('b')
+  editor.position('b', { x: 90 })
+  editor.position('b', { x: 0 })
+  editor.select(null)
+  flush()
+  editor.select('a')
+  editor.position('a', { y: 80 })
+  editor.undo()
+  editor.select(null)
+  flush()
+  assert.equal(batches.length, 0)
 })

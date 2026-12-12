@@ -590,8 +590,6 @@ input { accent-color:#c5bef8 }
 .notice button,.error button:not(.icon) { color:#dad2ff; font-weight:550; padding:5px 3px }
 .error button { flex-shrink:0; white-space:nowrap }
 .notice button:hover { color:white }
-.notice.working svg { animation:pulse 1.8s ease-in-out infinite alternate; color:#c5bef8 }
-@keyframes pulse { from { opacity:.4; scale:.86 } to { opacity:1; scale:1.06 } }
 .notice,.error { overflow-wrap:anywhere; max-height:20vh; overflow:auto }
 .brush-controls { padding:4px 8px; gap:4px }
 .brush-controls span { margin:0 6px }
@@ -634,3 +632,23 @@ dialog.discard { color-scheme: dark; color: #f7f7f9; text-align: left }
 .discard button:hover { background: #ffffff1c }
 .discard button:last-child { color: #ffc9c6; background: #ff938c18 }
 .discard button:last-child:hover { background: #ff938c28 }
+
+.actions { padding: 6px 8px; margin-block: -6px }
+.zoomed .actions { border-radius: 28px }
+.upscale-options { display:flex; gap:5px; padding:2px 6px 6px }
+.upscale-options button { background:#ffffff0b; justify-content:center; padding:8px }
+.prompt textarea:disabled { opacity:.64; cursor:default }
+.prompt .attach:disabled { opacity:.48 }
+@media (max-width:480px) {
+  .editing .actions { padding-inline:5px }
+  .editing .actions .icon { width:32px }
+  .editing header { gap:6px; left:12px; right:8px }
+}
+@media (max-width:390px) {
+  .editing .actions .help { display:none }
+  .editing .actions .icon { width:29px }
+  .editing .actions .fit { padding-inline:6px }
+}
+@media (max-width:340px) {
+  .editing .brand img { width:20px; height:20px }
+}

@@ -1,6 +1,7 @@
 // Dev-server-only harness. The fixture transport is confined to this test page.
 import { bytes, dimensions } from '../src/document/raster.ts'
-import { matchLighting, artwork } from '../src/document/lighting.ts'
+import { layerMask, promptAspect } from '../src/ui/RenderStage.tsx'
+import { finishLighting, matchLighting, artwork } from '../src/document/lighting.ts'
 import { makeEdit, type Job } from '../src/ai/edit.ts'
 import { generate, photo } from '../src/ai/client.ts'
 import { flatten, surface } from '../src/document/composite.ts'
@@ -206,6 +207,9 @@ async function run() {
     const reframed = await renderSpatial(source, flat.canvas, scene, scene.objects.map(s => s.origin),
       bg.canvas, job.signal, frame)
     const shot = requests.at(-1)!
+    check(shot.images[0].data === (await photo(bg.canvas, 1280, true)).data &&
+      shot.images[1].data === (await photo(flat.canvas, 2048, true)).data,
+      'reframing sends the final camera guide first and the original photo second')
     check(shot.task === 'image' && shot.images.length === 2 && shot.prompt.includes(JSON.stringify(frame)) &&
       shot.ratio === '1:1' && reframed.doc.layers.length === 1 && reframed.doc.width === source.width &&
       flatten(reframed.doc).getContext('2d')!.getImageData(20,20,1,1).data[0] === 255,
@@ -332,11 +336,25 @@ async function run() {
         matched.layers[0] === backdrop,
       'local light matching changes tone while preserving alpha, source, placement and background',
     )
+    const relit = finishLighting(relocated, new Map([[originalLayer.id, litScene]]), l => l)
+    check(relit.layers[1].shadow?.automatic && relit.layers[1].light && relit.layers[1].image === originalLayer.image &&
+      !same(flatten(relit), flatten(matched)) && requests.length === beforeLocal,
+      'deselection creates an automatic shadow and lighting adjustment with no network request')
+    const moving = createRenderer(document.createElement('div'), relit, prepare(relit))
+    const dragged = setLayerPosition(relit, originalLayer.id, { x: 35, y: 62, width: 168 })
+    check(moving.apply(dragged) && same(moving.composite, flatten(dragged)) &&
+      moving.apply(relit) && same(moving.composite, flatten(relit)),
+      'a local redraw of a resized, moved shadow leaves no trace at either placement')
+    moving.destroy()
+    const mask = layerMask(litScene, [backdrop.id]).getContext('2d')!
+    check(mask.getImageData(120, 151, 1, 1).data[3] === 0 && mask.getImageData(92, 123, 1, 1).data[3] === 255 &&
+      promptAspect('Sunrise at 16:9') === 16/9 && promptAspect('Portrait') === .75,
+      'render overlay matches the requested frame and respects occluding layers and transparent holes')
     const unlit = matchLighting(matched, setLayerPosition(matched, updated.id, originalLayer), updated.id, l => l)
     check(!unlit.layers[1].light && artwork(unlit.layers[1]) === originalLayer.image,
       'returning to the original location restores the original colors')
-    const relitZip = await importFile(new File([await archive(matched)], 'matched.zip'))
-    check(same(flatten(matched), flatten(relitZip)), 'ZIP retains local lighting without applying it twice')
+    const relitZip = await importFile(new File([await archive(relit)], 'matched.zip'))
+    check(relitZip.layers[1].shadow?.automatic && same(flatten(relit), flatten(relitZip)), 'ZIP retains local lighting and shadows without applying them twice')
     dispose(relitZip)
     backdrop.image.close()
     fixtures.push({ assets: [], text: '{"action":"insert"}' }, { assets: [object], text: '' })

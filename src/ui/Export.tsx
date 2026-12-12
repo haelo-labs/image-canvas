@@ -1,8 +1,7 @@
-import { Download, FileArchive, FileImage, FileCode, Layers2, Sparkles } from 'lucide-react'
+import { Download, FileArchive, FileImage, FileCode, Layers2 } from 'lucide-react'
 import type { ImageDocument, Layer } from '../document/model.ts'
 import type { OriginalPhoto } from '../document/photo.ts'
 import { download } from '../document/export.ts'
-import { needsStep } from '../ai/client.ts'
 import { Menu } from './Menu.tsx'
 
 export function Export({
@@ -52,13 +51,14 @@ export function Export({
         Editable SVG
       </button>
       <hr />
-      <p>{ready ? 'AI upscaling uses paid requests' : 'AI upscale requires a local API key'}</p>
-      {['2K', '4K', '8K'].map((size) => (
-        <button key={size} disabled={busy || !ready} onClick={() => run(size)}>
-          <Sparkles />
-          {size} <small>{size === '8K' && needsStep(doc.width, doc.height) ? '2 calls' : '1 call'}</small>
-        </button>
-      ))}
+      <p>Upscale</p>
+      <div className="upscale-options">
+        {['2K', '4K', '8K'].map((size) => (
+          <button key={size} disabled={busy || !ready} onClick={() => run(size)}>
+            {size}
+          </button>
+        ))}
+      </div>
     </Menu>
   )
 }

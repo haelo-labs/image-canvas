@@ -105,3 +105,38 @@ export function matchLighting(previous: ImageDocument, next: ImageDocument, id: 
   if (!light && !a.light) return next
   return { ...next, layers: next.layers.map(l => l === b ? { ...l, light } : l) }
 }
+
+// Infer the dominant horizontal light direction and softness from a small
+// view of the surfaces immediately behind each object. User shadows win.
+function castShadow(doc: ImageDocument, subject: Layer, area: Rect): Layer['shadow'] {
+  if (subject.shadow && !subject.shadow.automatic) return subject.shadow
+  if (doc.layers.indexOf(subject) === 0 || area.width * area.height > doc.width * doc.height * .76) return
+  const side = (right: boolean) => ambient(doc, subject, {
+    ...area, x: area.x + area.width * (right ? .5 : -.25), width: area.width * .75,
+  })
+  const left = side(false), right = side(true)
+  if (!left && !right) return
+  const value = (samples: Ambient) => samples.reduce((a,b) => a+b, 0) / (6*255)
+  const l = value(left ?? right!), r = value(right ?? left!)
+  const x = (subject.x + subject.width/2) / doc.width
+  const strength = Math.min(.32, .12 + (l+r) * .075 + Math.abs(r-l) * .15)
+  return {lightX: Math.max(0, Math.min(1, x + (r-l)*1.8)), lightY: 0, strength, automatic: true}
+}
+
+export function finishLighting(
+  doc: ImageDocument, placements: Map<string, ImageDocument>, bounds: (l: Layer) => Rect,
+) {
+  let result = doc
+  for (const layer of doc.layers) {
+    const base = placements.get(layer.id)
+    if (!base || !paintable(layer) || layer.svg) continue
+    const adjusted = matchLighting(base, result, layer.id, bounds)
+    const current = adjusted.layers.find(l => l.id === layer.id)!
+    const shadow = castShadow(adjusted, current, bounds(current))
+    const light = adjusted.layers.indexOf(current) ? current.light : undefined
+    result = shadow === current.shadow && current.light === light ? adjusted : {
+      ...adjusted, layers: adjusted.layers.map(l => l === current ? { ...l, light, shadow } : l),
+    }
+  }
+  return result
+}

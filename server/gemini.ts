@@ -154,9 +154,9 @@ export function apiFailure(status: number, task?: RequestData['task'], detail = 
       ? 'The scene analysis request was rejected. Your picture is unchanged.'
       : 'The AI service rejected this request.',
     401: 'Authentication failed. Check the API key in .env.local.',
-    403: 'Access denied. Check the key, project billing and model access.',
+    403: 'Access denied. Check your API key and project permissions.',
     404: 'The requested AI model is unavailable for this project.',
-    429: 'AI quota reached. Check billing or wait before retrying.',
+    429: 'Request quota reached. Wait a little and try again.',
   }
   return new Failure(status, messages[status] ?? 'The AI service is unavailable. Try again later.')
 }

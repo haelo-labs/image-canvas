@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from 'react'
-import { Box, FilePlus2, Layers, LoaderCircle, Scan, X, Undo2, Redo2, Check, Sparkles } from 'lucide-react'
+import { Box, Eye, FilePlus2, Layers, LoaderCircle, Scan, X, Undo2, Redo2, Check } from 'lucide-react'
 import { dispose, importFile, type ImportedDocument } from './document/import.ts'
 import type { ImageDocument } from './document/model.ts'
 import { createRenderer, prepare } from './canvas/renderer.ts'
@@ -18,6 +18,8 @@ import { Help } from './ui/Help.tsx'
 import { LayerPicker } from './ui/LayerPicker.tsx'
 import { LayerOrder } from './ui/LayerOrder.tsx'
 import { SpatialEditor } from './ui/SpatialEditor.tsx'
+import { finishLighting } from './document/lighting.ts'
+import { RenderStage, promptAspect, type Presentation } from './ui/RenderStage.tsx'
 import { analyzed } from './spatial/render.ts'
 
 import logo from './assets/mark.svg'
@@ -110,6 +112,8 @@ export default function App() {
   const [ready, setReady] = useState(false)
   const [progress, setProgress] = useState('')
   const [done, setDone] = useState('')
+  const [stage, setStage] = useState<Presentation>()
+  const [original, setOriginal] = useState(false)
   const [before, setBefore] = useState(false)
   const [pendingReset, setPendingReset] = useState<'fresh' | File | null>(null)
   const [spatial, setSpatial] = useState(false)
@@ -134,6 +138,8 @@ export default function App() {
     if (saved) discard(saved.result.doc, saved.base)
   }
   function cancel() {
+    setStage(undefined)
+    setOriginal(false)
     clearResult()
     active.current?.abort()
     active.current = null
@@ -170,6 +176,22 @@ export default function App() {
       },
       setInfo,
       setPicker,
+      (current, placements, bounds) => {
+        if (active.current || pendingResult.current) return
+        const ids = [...placements.keys()]
+        void run(async (signal, status) => {
+          status('Matching light and shadows…')
+          await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+          signal.throwIfAborted()
+          const next = finishLighting(current, placements, bounds)
+          // Complete the short light sweep before revealing the new composite.
+          const sweep = host.parentElement?.querySelector('.relighting .render-ink')?.getAnimations()
+            .find(animation => animation instanceof CSSAnimation && animation.animationName === 'light-pass')
+          if (sweep) await sweep.finished.catch(() => {})
+          signal.throwIfAborted()
+          return { doc: next, label: '' }
+        }, current, { layers: ids, placement: true })
+      },
     )
     if (session.reveal) editor.toggle()
     controller.current = editor
@@ -204,6 +226,14 @@ export default function App() {
 
   useEffect(() => {
     function key(e: KeyboardEvent) {
+      if (stage || original) {
+        if (e.key === 'Escape') {
+          if (original) setOriginal(false)
+          else cancel()
+          e.preventDefault()
+        }
+        return
+      }
       if (spatial || pendingReset) return
       if (
         (e.key === 'Backspace' || e.key === 'Delete') &&
@@ -240,6 +270,12 @@ export default function App() {
     return () => window.removeEventListener('keydown', key, true)
   })
   useEffect(() => {
+    if (!original) return
+    const release = () => setOriginal(false)
+    window.addEventListener('blur', release)
+    return () => window.removeEventListener('blur', release)
+  }, [original])
+  useEffect(() => {
     if (!done) return
     const timer = setTimeout(() => setDone(''), 7500)
     return () => clearTimeout(timer)
@@ -261,11 +297,15 @@ export default function App() {
   async function run(
     work: (signal: AbortSignal, status: (s: string) => void) => Promise<Change | void>,
     base = sessionDoc,
+    presentation?: Presentation,
+    clearDraft?: () => void,
   ) {
     if (busy || active.current) return false
     cancel()
     const token = new AbortController()
     active.current = token
+    setStage(presentation)
+    setPicker(null)
     const current = () => active.current === token && !token.signal.aborted
     const status = (s: string) => {
       if (current()) setProgress(s)
@@ -288,13 +328,15 @@ export default function App() {
         else if (
           !editor ||
           editor !== controller.current ||
-          !editor.replace(base, result.doc, result.target, result.reveal, result.moved)
+          !(presentation?.placement ? editor.finishPlacement(base, result.doc)
+            : editor.replace(base, result.doc, result.target, result.reveal, result.moved))
         )
           throw new Error('The result couldn’t be applied to this version.')
         setDone(result.label)
         setMark(undefined)
         result = undefined
       } else setDone('Export ready')
+      clearDraft?.()
       return true
     } catch (e) {
       if (token.signal.aborted) return false
@@ -306,18 +348,21 @@ export default function App() {
         result = undefined
         setError(message + ' Result kept locally.')
         // Clear the submitted prompt so Enter can't accidentally regenerate it.
+        clearDraft?.()
         return true
       }
+      if (presentation?.spatial) throw e
       setError(message)
-      if (ready)
+      if (ready && !presentation?.placement)
         retry.current = () => {
-          void run(work, base)
+          void run(work, base, presentation, clearDraft)
         }
       return false
     } finally {
       if (result) discard(result.doc, base)
       if (active.current === token || !active.current) {
         active.current = null
+        setStage(undefined)
         setProgress('')
       }
     }
@@ -339,8 +384,22 @@ export default function App() {
         setError(e instanceof Error ? e.message : 'Couldn’t save the result.')
     }
   }
-  function submit(options: Options) {
-    return run((signal, status) => makeEdit({ doc: sessionDoc, layer, options, configured: ready, signal, status }))
+  function submit(options: Options, from: DOMRect | undefined, clearDraft: () => void) {
+    const presentation = {
+      prompt: options.prompt, from,
+      aspect: sessionDoc ? undefined : promptAspect(options.prompt),
+      layers: layer && sessionDoc && sessionDoc.layers.length > 1 ? [layer.id] : undefined,
+    }
+    void run((signal, status) => makeEdit({
+      doc: sessionDoc, layer, options, configured: ready, signal, status,
+      preview: (id, ratio) => {
+        if (signal.aborted) return
+        setStage({
+          ...presentation, layers: id && sessionDoc && sessionDoc.layers.length > 1 ? [id] : undefined,
+          aspect: ratio ? promptAspect(ratio) : presentation.aspect,
+        })
+      },
+    }), sessionDoc, presentation, clearDraft)
   }
   function compare() {
     // Move the existing history cursor, keeping both original and revised
@@ -418,7 +477,7 @@ export default function App() {
   }
 
   function enter(e: DragEvent) {
-    if (spatial || pendingReset) return
+    if (spatial || pendingReset || stage || original) return
     if (!e.dataTransfer.types.includes('Files')) return
     e.preventDefault()
     depth.current++
@@ -426,7 +485,7 @@ export default function App() {
   }
   function drop(e: DragEvent) {
     e.preventDefault()
-    if (spatial || pendingReset) return
+    if (spatial || pendingReset || stage || original) return
     depth.current = 0
     setDragging(false)
     if (e.dataTransfer.files.length !== 1) {
@@ -460,7 +519,7 @@ export default function App() {
           e.target.value = ''
         }}
       />
-      <header>
+      <header inert={!!stage}>
         <div className="brand">
           <img width="26" height="26" alt="" src={logo} />
           {sessionDoc ? (
@@ -472,6 +531,31 @@ export default function App() {
         <div className="actions">
           {sessionDoc ? (
             <>
+              {session?.edited && (
+                <button
+                  className="icon original-hold"
+                  title="Press and hold to show original"
+                  aria-label="Show original"
+                  aria-pressed={original}
+                  onContextMenu={e => e.preventDefault()}
+                  onPointerDown={(e) => {
+                    if (e.button || !e.isPrimary) return
+                    e.currentTarget.setPointerCapture(e.pointerId)
+                    setOriginal(true)
+                  }}
+                  onPointerUp={() => setOriginal(false)}
+                  onLostPointerCapture={() => setOriginal(false)}
+                  onPointerCancel={() => setOriginal(false)}
+                  onBlur={() => setOriginal(false)}
+                  onKeyDown={(e) => {
+                    if (e.key === ' ' || e.key === 'Enter') {
+                      e.preventDefault()
+                      setOriginal(true)
+                    }
+                  }}
+                  onKeyUp={e => { if (e.key === ' ' || e.key === 'Enter') setOriginal(false) }}
+                ><Eye size={18}/></button>
+              )}
               {(info?.canUndo || session?.generated) && (
                 <button
                   className="icon history"
@@ -497,7 +581,7 @@ export default function App() {
                 className="fit spatial-entry"
                 aria-label="Spatial edit"
                 title={!ready ? 'Spatial edit requires an API key' : analyzed(sessionDoc)
-                  ? 'Open the saved 3D scene' : 'Build a 3D scene · one paid AI analysis'}
+                  ? 'Open the saved 3D scene' : 'Build a 3D scene'}
                 disabled={!ready || running || busy || !!mark || !!info?.moving || !!pendingResult.current}
                 onClick={() => {
                   if (!controller.current || active.current) return
@@ -507,7 +591,6 @@ export default function App() {
                 }}
               >
                 <Box size={16} /><span>Spatial edit</span>
-                {!analyzed(sessionDoc) && <small>AI</small>}
               </button>
               <button
                 type="button"
@@ -551,6 +634,7 @@ export default function App() {
       {session && (
         <div
           hidden={blank}
+          inert={!!stage || original}
           onPointerDownCapture={() => {
             if (mark && active.current) cancel()
           }}
@@ -561,7 +645,12 @@ export default function App() {
           aria-label="Spatial image canvas"
         />
       )}
-      {!sessionDoc && (
+      {(stage || original) && (
+        <RenderStage stage={stage} message={progress} doc={sessionDoc}
+          original={original ? controller.current?.original : undefined}
+          view={controller.current?.viewBox} />
+      )}
+      {!sessionDoc && !stage && (
         <button type="button" className="empty" onClick={open} aria-label="Browse for an image or layered ZIP">
           <span className="atmosphere" aria-hidden="true" />
           <span className="invitation">
@@ -577,7 +666,7 @@ export default function App() {
           <LoaderCircle size={20} /> Opening image…
         </div>
       )}
-      <div className="dock">
+      <div className="dock" inert={original}>
         {error && (
           <div className="error" role="alert">
             {error}
@@ -587,7 +676,7 @@ export default function App() {
                 <button onClick={() => void saveResult()}>Save ZIP</button>
               </>
             )}
-            {retry.current && <button onClick={() => retry.current?.()}>Retry · may cost</button>}
+            {retry.current && <button onClick={() => retry.current?.()}>Retry</button>}
             <button
               className="icon"
               aria-label="Dismiss error"
@@ -601,9 +690,8 @@ export default function App() {
             </button>
           </div>
         )}
-        {progress && (
+        {progress && !stage && (
           <div className="notice working" role="status">
-            <Sparkles size={15} />
             {progress}
             <button onClick={cancel}>Cancel</button>
           </div>
@@ -625,7 +713,7 @@ export default function App() {
             </button>
           </div>
         )}
-        {info && sessionDoc && !mark && (
+        {info && sessionDoc && !mark && !stage && (
           <div className="hint" aria-live="polite">
             <Hint info={info} editor={controller.current} />
           </div>
@@ -684,11 +772,14 @@ export default function App() {
       {spatial && sessionDoc && controller.current && (
         <SpatialEditor doc={sessionDoc} source={controller.current.composite}
           close={() => setSpatial(false)}
-          apply={(result) => {
-            setSpatial(false)
-            controller.current?.collapse()
-            controller.current?.select(null)
-            void run(async () => result, sessionDoc)
+          apply={async (work, description) => {
+            const ok = await run(work, sessionDoc, {spatial:true, prompt:description})
+            if (ok) {
+              setSpatial(false)
+              controller.current?.collapse()
+              controller.current?.select(null)
+            }
+            return ok
           }}
         />
       )}

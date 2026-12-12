@@ -135,11 +135,18 @@ export function createRenderer(host: HTMLDivElement, initial: ImageDocument, ass
     if (index >= 0) {
       const a = displayed.layers[index], b = doc.layers[index]
       const singleEdit = a.id === b.id && doc.layers.every((layer, i) => i === index || layer === displayed.layers[i])
-      const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y)
-      const dirty = singleEdit && !a.shadow && !b.shadow ? {
+      // Include both the old shadow and the new one without repainting a
+      // full-resolution photograph on every pointer event.
+      const pad = (layer: Layer) => {
+        const shadow = shadowProjection(layer, doc)
+        return shadow ? Math.ceil(Math.max(Math.abs(shadow.x), Math.abs(shadow.y)) + 3 * shadow.blur) + 1 : 0
+      }
+      const margin = Math.max(pad(a), pad(b))
+      const x = Math.floor(Math.min(a.x, b.x)) - margin, y = Math.floor(Math.min(a.y, b.y)) - margin
+      const dirty = singleEdit ? {
         x, y,
-        width: Math.max(a.x + a.width, b.x + b.width) - x,
-        height: Math.max(a.y + a.height, b.y + b.height) - y,
+        width: Math.ceil(Math.max(a.x + a.width, b.x + b.width)) + margin - x,
+        height: Math.ceil(Math.max(a.y + a.height, b.y + b.height)) + margin - y,
       } : undefined
       flatten(doc, flat, dirty)
     }
@@ -153,7 +160,7 @@ export function createRenderer(host: HTMLDivElement, initial: ImageDocument, ass
       doc.layers.length !== committed.layers.length || doc.layers.some(layer => {
         const old = committed.layers.find(l => l.id === layer.id)
         return !old || layer.image !== old.image || layer.opacity !== old.opacity ||
-          layer.visible !== old.visible || layer.shadow !== old.shadow || layer.name !== old.name ||
+          layer.visible !== old.visible || layer.name !== old.name ||
           (old !== layer && !assets.crops.has(layer.id))
       })
     if (structural) {

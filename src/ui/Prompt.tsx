@@ -31,7 +31,7 @@ interface Props {
   ready: boolean
   pending: boolean
   cancel: () => void
-  submit: (options: Options) => Promise<boolean>
+  submit: (options: Options, from: DOMRect | undefined, clearDraft: () => void) => void
   error: (message: string) => void
   mark?: Mark
   markArea: (kind?: Mark['kind']) => void
@@ -42,7 +42,7 @@ interface Props {
   remove: () => void
 }
 function ShadowControl({ layer, apply }: { layer: Layer; apply: Props['shadow'] }) {
-  const [light, set] = useState(layer.shadow ?? { lightX: 0.15, lightY: 0.08, strength: 0.32 })
+  const [light, set] = useState(layer.shadow ? {...layer.shadow, automatic: false} : { lightX: 0.15, lightY: 0.08, strength: 0.32 })
   return (
     <>
       <label>
@@ -133,15 +133,13 @@ export function Prompt(props: Props) {
   const file = useRef<HTMLInputElement>(null)
   const field = useRef<HTMLTextAreaElement>(null)
   const action = mark?.kind === 'isolate' ? 'Isolate' : doc ? 'Apply' : 'Generate'
-  const hint = ready
-    ? 'AI edits use paid requests. Each generated layer is billed separately.'
-    : 'Local mode · Add an API key to enable AI'
+  const hint = ready ? action : 'Local mode · Add an API key to enable AI'
   const live = textStyle(layer)
   useEffect(() => {
     const el = field.current!
     el.style.height = 'auto'
     el.style.height = el.scrollHeight + 'px'
-  }, [prompt])
+  }, [prompt, pending])
   async function attach(files: File[]) {
     if (refs.length + files.length > 8) return props.error('Attach up to eight references.')
     setAdding(true)
@@ -164,7 +162,7 @@ export function Prompt(props: Props) {
       setAdding(false)
     }
   }
-  async function submit() {
+  function submit() {
     if (pending || adding) return
     const text = prompt.trim() || (mark?.kind === 'isolate'
       ? 'Extract the indicated object and reconstruct what is behind it.'
@@ -173,13 +171,12 @@ export function Prompt(props: Props) {
       field.current?.focus()
       return
     }
-    const saved = prompt
-    const ok = await props.submit({ prompt: text, references: refs, mark })
-    if (ok) setPrompt((value) => (value === saved ? '' : value))
+    props.submit({ prompt: text, references: refs, mark }, field.current?.getBoundingClientRect(),
+      () => setPrompt((value) => (value === prompt ? '' : value)))
   }
   return (
     <>
-      {mark && (
+      {!pending && mark && (
         <div className="brush-controls">
           <span>
             {mark.kind === 'isolate'
@@ -216,7 +213,7 @@ export function Prompt(props: Props) {
           </button>
         </div>
       )}
-      {!!refs.length && (
+      {!pending && !!refs.length && (
         <div className="refs">
           {refs.map((r, i) => (
             <button
@@ -242,7 +239,7 @@ export function Prompt(props: Props) {
             e.target.value = ''
           }}
         />
-        <Menu title="Open, attach or mark an area" icon={<Plus size={21} />} className="icon attach">
+        {pending ? <button className="icon attach" disabled aria-label="Attach"><Plus size={21}/></button> : <Menu title="Open, attach or mark an area" icon={<Plus size={21} />} className="icon attach">
           <button onClick={props.open}>
             <FolderOpen />
             Open document
@@ -287,8 +284,8 @@ export function Prompt(props: Props) {
               )}
             </>
           )}
-        </Menu>
-        {layer && (
+        </Menu>}
+        {layer && !pending && (
           <button
             className="target"
             title="Clear selection to edit the entire scene"
@@ -314,7 +311,8 @@ export function Prompt(props: Props) {
                   : 'Imagine something...'
           }
           aria-label="Image prompt"
-          value={prompt}
+          disabled={pending}
+          value={pending ? '' : prompt}
           onChange={(e) => setPrompt(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -327,7 +325,7 @@ export function Prompt(props: Props) {
           <button
             type="button"
             className={pending ? 'stop' : ready || prompt ? 'active' : ''}
-            title={pending ? 'Cancel request' : `${action} · ${hint}`}
+            title={pending ? 'Cancel request' : hint}
             aria-label={pending ? 'Cancel request' : action}
             onClick={pending ? props.cancel : submit}
             disabled={adding && !pending}

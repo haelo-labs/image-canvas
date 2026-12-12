@@ -141,7 +141,7 @@ test('thoughts, fallback previews, text-only answers and incomplete sets cannot 
   )
   assert.deepEqual(result, { assets: [image, image], text: '' })
   assert.match(apiFailure(429).message, /quota/)
-  assert.match(apiFailure(403).message, /billing/)
+  assert.match(apiFailure(403).message, /permissions/)
   assert.match(apiFailure(404).message, /unavailable/)
 })
 

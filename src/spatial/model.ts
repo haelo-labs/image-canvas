@@ -49,6 +49,7 @@ export interface Subject {
   joints?: number[][]
 }
 export interface Reconstruction extends Camera {
+  original: Framing
   objects: Subject[]
 }
 const kinds = [
@@ -217,7 +218,17 @@ export function reconstruct(text: string, size: Size): Reconstruction {
     person.depth *= ratio
     person.origin = { x: person.origin.x * ratio, y: person.origin.y * ratio, z: person.origin.z * ratio }
   }
-  return { aspect, focal, horizon, objects }
+  // Keep the photo camera and orbit pivot with the initial object anchors.
+  // Moving/deleting foreground objects must never shift this reference frame.
+  const far = Math.min(...objects.map((s) => s.origin.z - s.depth / 2))
+  const near = Math.max(...objects.map((s) => s.origin.z + s.depth / 2))
+  const original = {
+    eye: { x: 0, y: 0, z: 0 },
+    target: { x: 0, y: 0, z: (near + far) / 2 },
+    focal,
+    horizon,
+  }
+  return { aspect, focal, horizon, original, objects }
 }
 
 export function projectBox(camera: Camera, subject: Subject, p: Position): Rect {
@@ -263,4 +274,51 @@ export function changes(model: Reconstruction, positions: Placements) {
 
 export function frameBox(box: Rect) {
   return [box.y, box.x, box.y + box.height, box.x + box.width].map((v) => Math.round(clamp(v, 0, 1) * 1000))
+}
+
+// Same off-axis perspective as the locked Three.js camera. Coordinates grow
+// rightward and downward in the final picture. Keep cropped points unclamped.
+export function shotProjection(frame: Framing, aspect: number) {
+  const { eye, target, focal, horizon } = frame
+  const dx = target.x - eye.x,
+    dy = target.y - eye.y,
+    dz = target.z - eye.z
+  const radius = Math.hypot(dx, dy, dz)
+  const horizontal = Math.hypot(dx, dz)
+  const rightX = -dz / horizontal,
+    rightZ = dx / horizontal
+  const azimuth = (Math.atan2(-dx, -dz) * 180) / Math.PI
+  const elevation = (Math.atan2(-dy, horizontal) * 180) / Math.PI
+  function project(p: Position) {
+    const x = p.x - eye.x,
+      y = p.y - eye.y,
+      z = p.z - eye.z
+    const depth = (x * dx + y * dy + z * dz) / radius
+    if (depth < 0.025) return
+    const up = (y * horizontal - ((x * dx + z * dz) * dy) / horizontal) / radius
+    return {
+      x: 0.5 + ((x * rightX + z * rightZ) * focal) / (aspect * depth),
+      y: horizon - (up * focal) / depth,
+      depth,
+    }
+  }
+  function bounds(s: Subject, p: Position) {
+    const corners = []
+    for (const x of [p.x - s.width / 2, p.x + s.width / 2])
+      for (const y of [p.y, p.y + s.height])
+        for (const z of [p.z - s.depth / 2, p.z + s.depth / 2]) {
+          const point = project({ x, y, z })
+          if (point) corners.push(point)
+        }
+    if (!corners.length) return
+    const xs = corners.map((v) => v.x),
+      ys = corners.map((v) => v.y)
+    const x = Math.min(...xs),
+      y = Math.min(...ys)
+    const right = Math.max(...xs),
+      bottom = Math.max(...ys)
+    if (right <= 0 || x >= 1 || y >= 1 || bottom <= 0) return
+    return frameBox({ x, y, width: right - x, height: bottom - y })
+  }
+  return { azimuth, elevation, project, bounds }
 }

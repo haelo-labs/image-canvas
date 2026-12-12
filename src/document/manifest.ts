@@ -55,7 +55,7 @@ export function parseManifest(input: string): ImageDocument<string> {
     if (item.shadow !== undefined) {
       const {lightX,lightY,strength} = item.shadow as Record<string,number> ?? {}
       if (![lightX,lightY,strength].every(v=>Number.isFinite(v) && v>=0 && v<=1)) throw new Error('Invalid shadow settings.')
-      shadow = {lightX,lightY,strength}
+      shadow = {lightX,lightY,strength, ...((item.shadow as {automatic?:boolean}).automatic === true && {automatic:true})}
     }
     if (pixels > MAX_TOTAL_PIXELS) throw new Error('The combined layer size exceeds 48 megapixels.')
     return { id, name, image: file, x, y, width, height, opacity, visible,
