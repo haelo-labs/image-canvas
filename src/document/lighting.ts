@@ -9,8 +9,7 @@ export function readLighting(value: unknown): Lighting | undefined {
   if (value === undefined) return
   const { reference, current } = (value ?? {}) as Lighting
   for (const rgb of [reference, current]) {
-    if (!Array.isArray(rgb) || rgb.length !== 6 ||
-        !rgb.every(n => Number.isInteger(n) && n >= 0 && n <= 255))
+    if (!Array.isArray(rgb) || rgb.length !== 6 || !rgb.every((n) => Number.isInteger(n) && n >= 0 && n <= 255))
       throw new Error('Invalid layer lighting.')
   }
   return { reference, current }
@@ -33,9 +32,9 @@ export function artwork(layer: Layer): ImageBitmap | HTMLCanvasElement {
   ctx.drawImage(image, 0, 0)
   const tint = ctx.createLinearGradient(0, 0, 0, canvas.height)
   for (const start of [0, 3]) {
-    const delta = [0, 1, 2].map(i => light.current[start + i] - light.reference[start + i])
+    const delta = [0, 1, 2].map((i) => light.current[start + i] - light.reference[start + i])
     const strength = Math.max(...delta.map(Math.abs))
-    const rgb = delta.map(d => Math.round(127.5 + 127.5 * d / (strength || 1)))
+    const rgb = delta.map((d) => Math.round(127.5 + (127.5 * d) / (strength || 1)))
     tint.addColorStop(start / 3, `rgba(${rgb.join(',')},${Math.min(0.18, strength / 800)})`)
   }
   ctx.globalCompositeOperation = 'source-atop'
@@ -45,40 +44,99 @@ export function artwork(layer: Layer): ImageBitmap | HTMLCanvasElement {
   return canvas
 }
 
-// Only sample visible surfaces behind the object, excluding its own pixels
-// and occluders. The sample grid is independent of the document resolution.
-function ambient(doc: ImageDocument, subject: Layer, area: Rect): Ambient | undefined {
-  const size = 24
-  const canvas = document.createElement('canvas')
-  canvas.width = canvas.height = size
-  const ctx = canvas.getContext('2d', { willReadFrequently: true })
-  if (!ctx || !area.width || !area.height) return
-  const left = Math.max(0, area.x), top = Math.max(0, area.y)
-  const w = Math.min(doc.width, area.x + area.width) - left
-  const h = Math.min(doc.height, area.y + area.height) - top
-  if (w <= 0 || h <= 0) return
+// Exclude the subject's own colors from the light estimate. Other layers,
+// including foreground occluders, contribute in their final stacking order.
+function environment(doc: ImageDocument, subject: Layer, area: Rect) {
+  const size = 128
+  const sx = size / doc.width,
+    sy = size / doc.height
+  function buffer() {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = size
+    return canvas.getContext('2d', { willReadFrequently: true })!
+  }
+  const behind = buffer(),
+    above = buffer(),
+    target = buffer()
+  let ctx = behind
   for (const layer of doc.layers) {
-    if (layer === subject) break
-    if (!paintable(layer) || layer.x >= left + w || layer.y >= top + h ||
-        layer.x + layer.width <= left || layer.y + layer.height <= top) continue
-    ctx.globalAlpha = layer.opacity
-    ctx.drawImage(artwork(layer), (layer.x - left) * size / w, (layer.y - top) * size / h,
-      layer.width * size / w, layer.height * size / h)
+    if (layer === subject) ctx = above
+    if (!paintable(layer)) continue
+    const surface = layer === subject ? target : ctx
+    surface.globalAlpha = layer.opacity
+    surface.drawImage(
+      layer === subject ? layer.image : artwork(layer),
+      layer.x * sx,
+      layer.y * sy,
+      layer.width * sx,
+      layer.height * sy,
+    )
   }
-  const pixels = ctx.getImageData(0, 0, size, size).data
-  const colors: Ambient = [0, 0, 0, 0, 0, 0]
-  for (const half of [0, 1]) {
-    let weight = 0
-    const start = half * pixels.length / 2
-    for (let i = start; i < start + pixels.length / 2; i += 4) {
-      const alpha = pixels[i + 3] / 255
-      weight += alpha
-      for (let c = 0; c < 3; c++) colors[half * 3 + c] += pixels[i + c] * alpha
+  const pixels = (surface: CanvasRenderingContext2D) => surface.getImageData(0, 0, size, size).data
+  const cover = pixels(above),
+    mask = pixels(target),
+    support = pixels(behind)
+  behind.globalAlpha = 1
+  behind.drawImage(above.canvas, 0, 0)
+  const scene = pixels(behind)
+  const cx = (area.x + area.width / 2) * sx,
+    cy = (area.y + area.height / 2) * sy
+  const w = Math.max(2, area.width * sx),
+    h = Math.max(2, area.height * sy)
+  const global = [0, 0, 0, 0]
+  const local = [
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+  ]
+  const nearby = [
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+  ]
+  let power = 0,
+    lightX = 0,
+    lightY = 0,
+    visible = 0,
+    supported = 0
+  function add(bucket: number[], i: number, weight: number) {
+    for (let c = 0; c < 3; c++) bucket[c] += scene[i + c] * weight
+    bucket[3] += weight
+  }
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      const i = 4 * (y * size + x)
+      const alpha = scene[i + 3] / 255
+      const exposed = (mask[i + 3] / 255) * (1 - cover[i + 3] / 255)
+      visible += exposed
+      supported += (exposed * support[i + 3]) / 255
+      if (!alpha) continue
+      const half = y + 0.5 < cy ? 0 : 1
+      add(global, i, alpha)
+      add(local[half], i, exposed * alpha)
+      // A broad falloff includes adjacent surfaces even for small artwork.
+      const distance = ((x + 0.5 - cx) / (w + size * 0.12)) ** 2 + ((y + 0.5 - cy) / (h + size * 0.12)) ** 2
+      add(nearby[half], i, alpha / (1 + distance * 4) ** 2)
+      const brightness = (0.213 * scene[i] + 0.715 * scene[i + 1] + 0.072 * scene[i + 2]) / 255
+      const energy = alpha * brightness ** 3
+      lightX += (energy * (x + 0.5)) / size
+      lightY += (energy * (y + 0.5)) / size
+      power += energy
     }
-    if (weight < size * size / 8) return
-    for (let c = 0; c < 3; c++) colors[half * 3 + c] = Math.round(colors[half * 3 + c] / weight)
+  if (!global[3] || !visible) return
+  const colors: Ambient = [0, 0, 0, 0, 0, 0]
+  for (const half of [0, 1])
+    for (let c = 0; c < 3; c++) {
+      const ambient = global[c] / global[3]
+      const bounce = nearby[half][3] ? nearby[half][c] / nearby[half][3] : ambient
+      const direct = local[half][3] ? local[half][c] / local[half][3] : bounce
+      colors[half * 3 + c] = Math.round(0.54 * direct + 0.33 * bounce + 0.13 * ambient)
+    }
+  return {
+    colors,
+    support: supported / visible,
+    lightX: power ? lightX / power : 0.5,
+    lightY: power ? lightY / power : 0.5,
+    brightness: Math.cbrt(power / global[3]),
   }
-  return colors
 }
 
 export function meaningful(previous: ImageDocument, current: ImageDocument, id: string) {
@@ -92,51 +150,52 @@ export function meaningful(previous: ImageDocument, current: ImageDocument, id: 
   )
 }
 
-export function matchLighting(previous: ImageDocument, next: ImageDocument, id: string, bounds: (l: Layer) => Rect) {
-  const a = previous.layers.find(l => l.id === id)
-  const b = next.layers.find(l => l.id === id)
-  if (!a || !b || !b.image.width || a.image !== b.image || next.layers.indexOf(b) === 0 ||
-      !meaningful(previous, next, id)) return next
-  const reference = a.light?.reference ?? ambient(previous, a, bounds(a))
-  if (!reference) return next
-  const current = ambient(next, b, bounds(b))
-  if (!current) return next
-  const light = current.some((v, i) => Math.abs(v - reference[i]) >= 5) ? { reference, current } : undefined
-  if (!light && !a.light) return next
-  return { ...next, layers: next.layers.map(l => l === b ? { ...l, light } : l) }
+function adapt(
+  previous: ImageDocument,
+  next: ImageDocument,
+  layer: Layer,
+  bounds: (l: Layer) => Rect,
+  shadows: boolean,
+) {
+  const prior = previous.layers.find((l) => l.id === layer.id)
+  if (!prior || !layer.image.width || prior.image !== layer.image || !meaningful(previous, next, layer.id))
+    return layer
+  const area = bounds(layer)
+  const scene = environment(next, layer, area)
+  const reference = prior.light?.reference ?? environment(previous, prior, bounds(prior))?.colors
+  const current = scene?.colors
+  const light =
+    current && reference && current.some((v, i) => Math.abs(v - reference[i]) >= 5)
+      ? { reference, current }
+      : undefined
+  let shadow = layer.shadow
+  if (shadows && (!shadow || shadow.automatic)) {
+    shadow = undefined
+    if (scene && scene.support > 0.05 && area.width * area.height < next.width * next.height * 0.76) {
+      const strength = (0.09 + 0.24 * scene.brightness) * Math.sqrt(scene.support)
+      shadow = { lightX: scene.lightX, lightY: scene.lightY, strength, automatic: true }
+    }
+  }
+  return light === layer.light && shadow === layer.shadow ? layer : { ...layer, light, shadow }
 }
 
-// Infer the dominant horizontal light direction and softness from a small
-// view of the surfaces immediately behind each object. User shadows win.
-function castShadow(doc: ImageDocument, subject: Layer, area: Rect): Layer['shadow'] {
-  if (subject.shadow && !subject.shadow.automatic) return subject.shadow
-  if (doc.layers.indexOf(subject) === 0 || area.width * area.height > doc.width * doc.height * .76) return
-  const side = (right: boolean) => ambient(doc, subject, {
-    ...area, x: area.x + area.width * (right ? .5 : -.25), width: area.width * .75,
-  })
-  const left = side(false), right = side(true)
-  if (!left && !right) return
-  const value = (samples: Ambient) => samples.reduce((a,b) => a+b, 0) / (6*255)
-  const l = value(left ?? right!), r = value(right ?? left!)
-  const x = (subject.x + subject.width/2) / doc.width
-  const strength = Math.min(.32, .12 + (l+r) * .075 + Math.abs(r-l) * .15)
-  return {lightX: Math.max(0, Math.min(1, x + (r-l)*1.8)), lightY: 0, strength, automatic: true}
+export function matchLighting(previous: ImageDocument, next: ImageDocument, id: string, bounds: (l: Layer) => Rect) {
+  const layer = next.layers.find((l) => l.id === id)
+  if (!layer) return next
+  const adjusted = adapt(previous, next, layer, bounds, false)
+  return adjusted === layer ? next : { ...next, layers: next.layers.map((l) => (l === layer ? adjusted : l)) }
 }
 
 export function finishLighting(
-  doc: ImageDocument, placements: Map<string, ImageDocument>, bounds: (l: Layer) => Rect,
+  doc: ImageDocument,
+  placements: Map<string, ImageDocument>,
+  bounds: (l: Layer) => Rect,
 ) {
-  let result = doc
-  for (const layer of doc.layers) {
+  // All changes in a collapse see the same composite. No layer samples a
+  // color correction applied earlier in the very same pass.
+  const layers = doc.layers.map((layer) => {
     const base = placements.get(layer.id)
-    if (!base || !paintable(layer) || layer.svg) continue
-    const adjusted = matchLighting(base, result, layer.id, bounds)
-    const current = adjusted.layers.find(l => l.id === layer.id)!
-    const shadow = castShadow(adjusted, current, bounds(current))
-    const light = adjusted.layers.indexOf(current) ? current.light : undefined
-    result = shadow === current.shadow && current.light === light ? adjusted : {
-      ...adjusted, layers: adjusted.layers.map(l => l === current ? { ...l, light, shadow } : l),
-    }
-  }
-  return result
+    return base ? adapt(base, doc, layer, bounds, true) : layer
+  })
+  return layers.some((l, i) => l !== doc.layers[i]) ? { ...doc, layers } : doc
 }

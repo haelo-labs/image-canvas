@@ -9,7 +9,9 @@ import { archive, svgExport } from '../src/document/export.ts'
 import { dispose, importFile } from '../src/document/import.ts'
 import { createRenderer, prepare } from '../src/canvas/renderer.ts'
 import { initialCamera } from '../src/canvas/camera.ts'
-import { analyze, renderSpatial } from '../src/spatial/render.ts'
+import { analyze, renderSpatial, retainedBackground } from '../src/spatial/render.ts'
+import { reconstruct, cameraView } from '../src/spatial/model.ts'
+import { projectPhoto } from '../src/spatial/projection.ts'
 import { fixture } from './fixtures/spatial.ts'
 import { openPhoto } from '../src/document/photo.ts'
 import { setLayerPosition } from '../src/document/model.ts'
@@ -28,6 +30,61 @@ function same(a: HTMLCanvasElement, b: HTMLCanvasElement) {
   const x = pixels(a),
     y = pixels(b)
   return x.length === y.length && x.every((v, i) => y[i] === v)
+}
+
+// Measure an actual distant landmark, independently of coordinates in the
+// prompt or model output. The red foreground person stays at the orbit pivot.
+function landmarkTest() {
+  const scene = surface(800, 600)
+  scene.fillStyle = '#426798'
+  scene.fillRect(0, 0, 800, 600)
+  scene.fillStyle = '#f0ce10'
+  scene.fillRect(152, 102, 216, 312)
+  scene.fillStyle = '#dc204e'
+  scene.fillRect(368, 219, 72, 315)
+  const model = reconstruct(
+    JSON.stringify({
+      ...fixture,
+      objects: [
+        { ...fixture.objects[0], kind: 'person', box: [365, 460, 890, 550], distance: 70, yaw: 0 },
+        { ...fixture.objects[2], kind: 'custom', box: [170, 190, 690, 460], distance: 600, yaw: 0 },
+      ],
+    }),
+    scene.canvas,
+  )
+  function center(azimuth: number) {
+    const camera = cameraView(model, { azimuth })
+    const { projected } = projectPhoto(
+      scene.canvas,
+      model,
+      model.objects.map((s) => s.origin),
+      camera,
+    )
+    const px = pixels(projected)
+    let sum = 0,
+      count = 0
+    for (let i = 0; i < px.length; i += 4)
+      if (px[i] > 200 && px[i + 1] > 150 && px[i + 2] < 65) {
+        sum += (i / 4) % projected.width
+        count++
+      }
+    return sum / count / projected.width
+  }
+  check(
+    center(-32) < 0.24 && center(32) > 0.43,
+    'left and right camera orbits move a background landmark in opposite directions',
+  )
+  const sameView = surface(800, 600)
+  sameView.drawImage(scene.canvas, 0, 0)
+  sameView.fillStyle = 'black'
+  sameView.fillRect(369, 220, 70, 310)
+  const origins = model.objects.map((s) => s.origin)
+  const view = cameraView(model, { azimuth: 35 })
+  check(
+    retainedBackground(scene.canvas, sameView.canvas, model, origins, view) &&
+      !retainedBackground(scene.canvas, sameView.canvas, model, origins, model.original),
+    'a copied background with just the person changed is flagged for a camera move',
+  )
 }
 
 // Opt in to the full-size renderer allocation with ?large.
@@ -207,14 +264,69 @@ async function run() {
     const reframed = await renderSpatial(source, flat.canvas, scene, scene.objects.map(s => s.origin),
       bg.canvas, job.signal, frame)
     const shot = requests.at(-1)!
-    check(shot.images[0].data === (await photo(bg.canvas, 1280, true)).data &&
-      shot.images[1].data === (await photo(flat.canvas, 2048, true)).data,
-      'reframing sends the final camera guide first and the original photo second')
-    check(shot.task === 'image' && shot.images.length === 2 && shot.prompt.includes(JSON.stringify(frame)) &&
-      shot.ratio === '1:1' && reframed.doc.layers.length === 1 && reframed.doc.width === source.width &&
-      flatten(reframed.doc).getContext('2d')!.getImageData(20,20,1,1).data[0] === 255,
-      'a camera-only change sends the new viewpoint and renders the whole photo at the document aspect')
+    const oldView = (await photo(flat.canvas, 2048, true)).data
+    check(
+      shot.images[1].data === (await photo(bg.canvas, 1280, true)).data &&
+        shot.images.every((image) => image.data !== oldView) &&
+        shot.images[0].data !== shot.images[1].data,
+      'reframing sends a projected photo, matching 3D guide and separate details without the old photo',
+    )
+    check(
+      shot.task === 'image' &&
+        shot.images.length === 3 &&
+        shot.prompt.includes(JSON.stringify(frame)) &&
+        shot.ratio === '1:1' &&
+        reframed.doc.layers.length === 1 &&
+        reframed.doc.width === source.width &&
+        flatten(reframed.doc).getContext('2d')!.getImageData(20, 20, 1, 1).data[0] === 255,
+      'a camera-only change sends the new viewpoint and renders the whole photo at the document aspect',
+    )
     dispose(reframed.doc)
+    landmarkTest()
+
+    // Keep an object selected. A camera request must override that selection
+    // and use the whole layered scene, without reusing the old framing brief.
+    const layeredView = {
+      ...source,
+      layers: [...source.layers, { ...source.layers[0], id: 'disc', image: await createImageBitmap(fg.canvas) }],
+    }
+    fixtures.push({ text: JSON.stringify(fixture), assets: [] }, { text: '', assets: [background] })
+    const left = await makeEdit({
+      ...job,
+      doc: layeredView,
+      layer: layeredView.layers[1],
+      options: { prompt: 'reframe the photo as if it was taken from the left edge', references: [] },
+    })
+    const leftShot = requests.at(-1)!
+    check(
+      requests.at(-2)?.task === 'scene' &&
+        leftShot.task === 'image' &&
+        leftShot.prompt.includes('camera is on the LEFT') &&
+        !leftShot.prompt.includes('same framing') &&
+        left.doc.layers.length === 1 &&
+        layeredView.layers.length === 2,
+      'camera prompt overrides selection and uses full scene geometry',
+    )
+    fixtures.push(
+      { text: '{"action":"reframe","azimuth":35,"elevation":8}', assets: [] },
+      { text: '', assets: [background] },
+    )
+    const right = await makeEdit({
+      ...job,
+      doc: layeredView,
+      options: { prompt: 'Show the other facade', references: [] },
+    })
+    const rightShot = requests.at(-1)!
+    check(
+      requests.at(-2)?.task === 'plan' &&
+        rightShot.prompt.includes('camera is on the RIGHT') &&
+        rightShot.images[0].data !== leftShot.images[0].data &&
+        rightShot.images[1].data !== leftShot.images[1].data,
+      'planned reframe reuses analysis and changes both the photographic projection and the geometry',
+    )
+    layeredView.layers[1].image.close()
+    dispose(left.doc)
+    dispose(right.doc)
 
     // A wide scene needs protected padding. Return a half-size version of
     // the frame and make its center line easy to locate after registration.
@@ -346,6 +458,50 @@ async function run() {
       moving.apply(relit) && same(moving.composite, flatten(relit)),
       'a local redraw of a resized, moved shadow leaves no trace at either placement')
     moving.destroy()
+    // Lighting outside the subject box, even on higher layers, affects
+    // the final shadow. Neither the foreground nor the source is repainted.
+    const lightPanel = surface(90, 110)
+    lightPanel.fillStyle = '#ffffff'
+    lightPanel.fillRect(0, 0, 90, 110)
+    const fill = {
+      ...originalLayer,
+      id: 'light',
+      image: await createImageBitmap(lightPanel.canvas),
+      width: 90,
+      height: 110,
+      y: 0,
+    }
+    const from = (x: number) => {
+      const base = { ...litScene, layers: [split.doc.layers[0], originalLayer, { ...fill, x }] }
+      const next = setLayerPosition(base, originalLayer.id, { x: 220, y: 280 })
+      return finishLighting(next, new Map([[originalLayer.id, base]]), (l) => l)
+    }
+    const leftLight = from(0),
+      rightLight = from(422)
+    check(
+      leftLight.layers[1].shadow!.lightX < 0.5 &&
+        rightLight.layers[1].shadow!.lightX > 0.5 &&
+        rightLight.layers[2].image === fill.image &&
+        rightLight.layers[1].image === originalLayer.image,
+      'scene lighting follows distant foreground light even when the surface under the subject stays the same',
+    )
+    const occluded = {
+      ...litScene,
+      layers: [backdrop, originalLayer, { ...fill, x: 192, y: 248, width: 144, height: 175 }],
+    }
+    const behind = setLayerPosition(occluded, originalLayer.id, { x: 220, y: 280 })
+    const hidden = finishLighting(behind, new Map([[originalLayer.id, occluded]]), (l) => l)
+    check(
+      !hidden.layers[1].shadow && same(flatten(hidden), flatten(behind)),
+      'a completely occluded subject adds no stray shadow',
+    )
+    const raised = setLayerPosition(hidden, originalLayer.id, { z: 2 })
+    const visible = finishLighting(raised, new Map([[originalLayer.id, hidden]]), (l) => l)
+    check(
+      visible.layers[2].shadow?.automatic && visible.layers[1] === raised.layers[1],
+      'collapsing after a reorder samples the final surfaces and preserves the other layers',
+    )
+    fill.image.close()
     const mask = layerMask(litScene, [backdrop.id]).getContext('2d')!
     check(mask.getImageData(120, 151, 1, 1).data[3] === 0 && mask.getImageData(92, 123, 1, 1).data[3] === 255 &&
       promptAspect('Sunrise at 16:9') === 16/9 && promptAspect('Portrait') === .75,

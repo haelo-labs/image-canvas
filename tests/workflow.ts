@@ -48,7 +48,7 @@ window.fetch = async (url, init) => {
     return Response.json({ assets: [await photo(frame.canvas)], text: '' })
   }
   if (request.task === 'image' && request.prompt.includes('Rephotograph')) {
-    if (request.images.length !== 2 || !request.prompt.includes('"camera":')) throw new Error('Missing camera')
+    if (request.images.length !== 3 || !request.prompt.includes('"camera":')) throw new Error('Missing camera')
     return Response.json({ assets: [plate], text: '' })
   }
   if (request.task === 'plan')

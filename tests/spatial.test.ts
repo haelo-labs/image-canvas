@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { Box3, Vector3 } from 'three'
 import { payload, normalize } from '../server/gemini.ts'
 import {
+  cameraView,
   changes,
   constrain,
   frameBox,
@@ -12,6 +13,8 @@ import {
   sceneSchema,
   shotProjection,
 } from '../src/spatial/model.ts'
+import { cameraIntent } from '../src/ai/intent.ts'
+import { parsePlan } from '../src/ai/protocol.ts'
 import { reframePrompt, renderFrame, spatialPrompt } from '../src/spatial/render.ts'
 import { photoCamera } from '../src/spatial/viewport.ts'
 import { sculpt } from '../src/spatial/geometry.ts'
@@ -21,6 +24,38 @@ const photo = { width: 4284, height: 5712 }
 const scene = reconstruct(JSON.stringify(fixture), photo)
 const origins = scene.objects.map((s) => s.origin)
 const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-6, `${a} vs ${b}`)
+
+test('a camera request changes the shot independently of layer movement or rotation', () => {
+  for (const [prompt, degrees] of [
+    ['reframe the photo as if it was taken from the left edge', -35],
+    ['Take the shot from the right', 25],
+    ['Orbit the camera 45 degrees to the left', -45],
+  ] as const) {
+    const intent = cameraIntent(prompt)!
+    assert.equal(intent.action, 'reframe')
+    assert.equal(intent.target, 'scene')
+    near(shotProjection(cameraView(scene, intent), scene.aspect).azimuth, degrees)
+  }
+  for (const prompt of [
+    'rotate the person to the left',
+    'move the boat to the left of the camera',
+    'reframe as 16:9',
+    'light from the right',
+    'do not reframe the camera from the left',
+  ])
+    assert.equal(cameraIntent(prompt), undefined)
+})
+
+test('planned camera shots validate angles, lens changes and scene depth', () => {
+  const plan = parsePlan('{"action":"reframe","azimuth":28,"elevation":22,"zoomPercent":115}')
+  const camera = cameraView(scene, plan)
+  near(shotProjection(camera, scene.aspect).elevation, 22)
+  near(camera.focal, scene.focal * 1.15)
+  assert.throws(() => parsePlan('{"action":"reframe","azimuth":181}'))
+  assert.throws(() => parsePlan('{"action":"reframe","elevation":-91}'))
+  assert.throws(() => parsePlan('{"action":"reframe","zoomPercent":0}'))
+  assert.throws(() => parsePlan('{"action":"edit","azimuth":20}'))
+})
 
 test('scene analysis uses exactly one picture, a fixed schema and a text response', () => {
   const input = {

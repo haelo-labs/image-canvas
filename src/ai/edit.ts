@@ -6,7 +6,20 @@ import { paintable, type ImageDocument, type Layer, type Rect, type Size } from 
 import { bytes, decode, draw, rememberPNG } from '../document/raster.ts'
 import { changeText, openSVG, textStyle } from '../document/svg.ts'
 import { generate, photo, missingKey } from './client.ts'
-import { context, describe, geometry, localCommand, matchedRatio, outputSize, planning, remove, simpleSeparation } from './intent.ts'
+import {
+  cameraIntent,
+  context,
+  describe,
+  geometry,
+  localCommand,
+  matchedRatio,
+  outputSize,
+  planning,
+  remove,
+  simpleSeparation,
+} from './intent.ts'
+import { analyze, renderSpatial } from '../spatial/render.ts'
+import { cameraView } from '../spatial/model.ts'
 import { clip, guide, maskPair, maskSize } from './masks.ts'
 import { parsePlan, type Asset, type Photo, type Plan, type RequestData, type Task } from './protocol.ts'
 
@@ -138,9 +151,11 @@ export async function makeEdit(job: Job): Promise<Change> {
     if (directSplit && doc.layers.filter(paintable).length > 1 && !layer)
       throw new Error('Select the layer you want to separate.')
     const base = doc && !directSplit ? flatten(doc) : undefined
+    const camera = doc && !mark && cameraIntent(prompt)
     let plan: Plan
     if (mark) plan = { action: mark.kind === 'isolate' ? 'layers' : 'edit' }
     else if (directSplit) plan = { action: 'layers' }
+    else if (camera) plan = camera
     else {
       status(doc ? 'Reading the scene and your edit…' : 'Planning the composition…')
       const response = await generate(
@@ -155,6 +170,25 @@ export async function makeEdit(job: Job): Promise<Change> {
     }
     signal.throwIfAborted()
     const { action } = plan
+    if (doc && base && action === 'reframe') {
+      job.preview?.()
+      status('Mapping foreground and background…')
+      const model = await analyze(doc, base, signal)
+      signal.throwIfAborted()
+      const positions = model.objects.map((s) => s.origin)
+      status('Rendering the new viewpoint…')
+      const result = await renderSpatial(
+        doc,
+        base,
+        model,
+        positions,
+        undefined,
+        signal,
+        cameraView(model, plan),
+        options,
+      )
+      return { ...result, doc: context(result.doc, prompt, plan) }
+    }
     const active = doc?.layers.filter(paintable) ?? []
     if (doc && doc.layers.length >= MAX_LAYERS && (mark || ['insert', 'transparent', 'extend', 'layers'].includes(action)))
       throw new Error('This document already has 48 layers. Remove a layer before adding more.')
@@ -448,7 +482,7 @@ export async function makeEdit(job: Job): Promise<Change> {
         const inputs = await Promise.all(maskPair(native, native, true).map((c) => photo(c, 8192)))
         const result = await render(
           'mask',
-          'Edit only the isolated subject in the base image. Keep the exact silhouette. The third image shows scene context.',
+          'Edit only the isolated subject in the base image. Keep the exact silhouette. Use the complete photo in image 3 to match light direction, reflections, perspective and surroundings.',
           [...inputs, scene],
           'Editing within the silhouette…',
         )
@@ -465,7 +499,7 @@ export async function makeEdit(job: Job): Promise<Change> {
               JSON.stringify(subject.name) +
               '. Return one edited version of that plate at the same framing and aspect ratio.',
             inputs.length > 1 &&
-              'Image 2 is the current scene for context only. Do not include any other objects in the output.',
+              'Match image 2, the entire current scene, for perspective, lighting, reflections, ambient color and contact with surrounding surfaces. Keep the other objects out of the returned plate.',
             isolated &&
               'Return only the isolated subject on true transparent alpha with a fitting contact shadow. Keep the same subject bounds and registration within this plate.',
             action === 'replace' && 'Replace the subject, occupying its original location.',

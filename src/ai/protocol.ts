@@ -31,6 +31,7 @@ export type Result = { assets: Asset[]; text: string }
 export const actions = [
   'image',
   'variation',
+  'reframe',
   'transparent',
   'layers',
   'svg',
@@ -45,6 +46,9 @@ export const actions = [
 export interface Plan {
   action: (typeof actions)[number]
   ratio?: RequestData['ratio']
+  azimuth?: number
+  elevation?: number
+  zoomPercent?: number
   keepSilhouette?: boolean
   target?: string
   names?: string[]
@@ -70,6 +74,9 @@ export const planSchema = {
   properties: {
     action: { ...str, enum: actions },
     ratio: { ...str, enum: ratios },
+    azimuth: int,
+    elevation: int,
+    zoomPercent: int,
     keepSilhouette: { type: 'boolean' },
     target: str,
     names: { type: 'array', items: str },
@@ -91,9 +98,7 @@ export const planSchema = {
 }
 
 export function parsePlan(text: string): Plan {
-  const invalid = new Error(
-    'The editing plan was incomplete. Try describing the edit in more detail.',
-  )
+  const invalid = new Error('The editing plan was incomplete. Try describing the edit in more detail.')
   let p
   try {
     p = JSON.parse(text)
@@ -108,7 +113,16 @@ export function parsePlan(text: string): Plan {
     } else if (k === 'keepSilhouette') {
       if (typeof v !== 'boolean') throw invalid
     } else if (k === 'names') {
-      if (!Array.isArray(v) || v.length > 48 || v.some((s) => typeof s !== 'string' || s.length > 255))
+      if (!Array.isArray(v) || v.length > 48 || v.some((s) => typeof s !== 'string' || s.length > 255)) throw invalid
+    } else if (['azimuth', 'elevation', 'zoomPercent'].includes(k)) {
+      if (p.action !== 'reframe' || !Number.isInteger(v)) throw invalid
+      if (
+        k === 'azimuth'
+          ? Math.abs(Number(v)) > 180
+          : k === 'elevation'
+            ? Math.abs(Number(v)) > 90
+            : Number(v) < 10 || Number(v) > 500
+      )
         throw invalid
     } else if (['x', 'y', 'width', 'height', 'z'].includes(k)) {
       if (!Number.isSafeInteger(v) || Math.abs(Number(v)) > 100000) throw invalid
