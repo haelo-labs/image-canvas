@@ -1,6 +1,8 @@
-# Capability report
+# Image Canvas technical notes
 
-Reviewed on 12 December 2026. The verification section distinguishes live image tests from local and simulated checks.
+[Quick start](README.md) · [Editor guide](docs/guide.md) · [API and models](#api-and-access-decisions) · [Limits](#bounds-and-failure-behavior) · [Test results](#verification)
+
+The sample, layer controls and standard exports run locally. See [what gets sent](docs/guide.md#what-gets-sent) for the actions that use your API key.
 
 ## Which system does what
 
@@ -44,6 +46,8 @@ The [Developer API model card](https://ai.google.dev/gemini-api/docs/models/gemi
 
 ## Verification
 
+Reviewed on 12 December 2026. Live tests covered generation and layer separation on a synthetic scene. The current spatial workflow and automatic relighting were tested with simulated model responses. Camera accuracy on a new photograph can vary.
+
 Run `npm test`, `npm run build` and `npm run portable`. With the dev server running, open `/tests/browser.html` to run actual browser canvas, SVG and archive checks with a test-only response transport. The separate `/tests/workflow.html` mounts the real UI with artificial shapes and a delayed response for manual race checks. Add `?hold` to the workflow URL to force a one-time display failure after separating a generated image. Apply locally should leave the simulated request count unchanged. These pages are excluded from both builds.
 
 All 105 Node tests passed locally, including spatial plan validation, camera landmarks covered by moved subjects, parallel dispatch, cancellation, deadlines, depth calibration, overlap and ground contact checks. Browser checks covered strict pixel preservation, layer registration, ZIP fidelity, editable SVG round trips, unsafe input rejection, insertion, cancellation and separated test imagery. Manual browser review covered the sample on desktop and a phone-sized viewport, local SVG type changes, mark placement, ZIP download, generation undo and redo, comparison, dynamic shadow, cancellation and moving the resized sailboat with undo and redo. Simulated responses establish application behavior only.
@@ -51,6 +55,9 @@ All 105 Node tests passed locally, including spatial plan validation, camera lan
 Use `/tests/browser.html?large` for the extra camera-size, orientation, reference, transparency and high-resolution layer round-trip checks. All 77 browser checks passed, including batched layer lighting, mask coverage, lighting field ZIP round trips, spatial planning, depth map decoding, missing and corrupt map fallback, scene caching, cancellation, reference order, fixed-camera clipping, flat photo removal, strict region edits on existing stacks, projected background landmark positions, camera prompts with a selected layer, detection of unchanged background detail, scene-wide lighting and foreground occlusion, identical spatial inputs for flat and layered copies of a scene and a single 1,536 × 2,048 preview from a 24 MP stack. In a separate local UI test, a synthetic 12,000 × 9,000 PNG opened at 5,773 × 4,330 and its original download matched byte for byte. A synthetic 115 MB BMP also opened. Both attached as references without invoking a model.
 
 The spatial workflow was tested with simulated analysis and image responses. In `/tests/workflow.html`, generate a fixture image and enter Spatial edit. Check the nine-object scene, dragging, Backspace, undo and redo. Choose Reframe, move the camera and select Set frame. Further workspace navigation should leave the new shot locked. Done & render returns to the canvas. Stop should reopen the 3D editor with the same changes. Check 1° arrow steps, 5° Shift steps and the angle readout in Reframe. The fixture simulates the structured scene response, an aligned depth image and the directions for the image renderer. Verify that a combined move and reframe sends a three-image planning request followed by a two-image render with the exact saved camera guide. An omitted edit must stop the render. Fixed-camera moves and deletions still use a mask. Test Keep editing and Escape before discarding spatial changes or choosing Start fresh. The test image response deliberately paints the entire frame so local clipping is easy to inspect. Live scene analysis on personal photographs remains unverified.
+
+<details>
+<summary>Earlier camera tests and live layer separation results</summary>
 
 ### Earlier model checks
 
@@ -66,7 +73,10 @@ On 12 December 2026 the app’s request client and local server were used for th
 
 The recomposed image had a mean absolute difference of 2.76 per RGB channel on a 0–255 scale compared with the original. Faint stray pixels widened the foreground bounds beyond the visible teapot. The editor’s ZIP writer and reader preserved both PNGs byte for byte after the background JPEG was converted to PNG. This was a direct API and archive check on one simple generated scene. The full browser workflow, complex scenes, real photographs and upsampling still need live evaluation.
 
-### Further live evaluation
+</details>
+
+<details>
+<summary>Checklist for further live evaluation</summary>
 
 Use a fresh paid project with a cost limit or quota appropriate for the evaluation. Begin with 1K calls. Record the request type, actual output dimensions, duration, failed attempts and number of billable images.
 
@@ -75,3 +85,5 @@ Use a fresh paid project with a cost limit or quota appropriate for the evaluati
 3. Insert an object, remove another, restyle from multiple references and change a selected material. Check continuity over several turns. Paint a strict mask and compare outside pixels against the source.
 4. Convert a graphic with lettering, edit and translate its headline, then reopen exported SVG and ZIP. Check fonts, grouping, layout and fallback behavior when Google returns a preview alone.
 5. Exercise direct 2K, 4K and 8K downloads, slow cancellation and quota failures. Check actual dimensions and resource use. Measure fidelity, cost, latency, provenance and reliability across the full set of scenarios.
+
+</details>
