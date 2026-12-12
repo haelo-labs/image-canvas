@@ -1,6 +1,6 @@
 # Image Canvas
 
-A local React and TypeScript editor for exploring layered images. Drag a composition apart, move a layer through the stack, then close it to see the new composite.
+A local React and TypeScript editor for layered images. Position objects in the flat composition, separate the planes and move objects through the stack.
 
 ## Run
 
@@ -17,7 +17,7 @@ Run `npm test` to check archive handling, document edits, perspective, picking, 
 
 ## Try it
 
-Choose **Try sample** to open *Last Light*, a 1920 × 1200 landscape with nine layers. Click the red sail in the flat image. Drag anywhere on the image to pan, then press **0** to recenter. Drag **Expand 9 layers** to the left until the planes separate. Drag the small diagonal grip on the sail up and right from position 8 to 6. Release and click **Collapse layers**. The lake now covers the hull. Right-click where the hull was to select the sail again, or reopen the sample to restore the original.
+Choose **Try sample** to open *Last Light*, a 1920 × 1200 landscape with nine layers. Click the red sail, then drag it to the right in front of the distant trees. Click **8 / 9** above the prompt and choose **Send backward**. The trees now cover part of the sail. Click **Expand 9 layers** and drag the sail’s diagonal grip down and left to bring it forward again. Collapse the stack to see the result.
 
 ## Canvas controls
 
@@ -25,20 +25,22 @@ The same navigation works at every layer spacing. Zoom is relative to the fitted
 
 | Action | Mouse or trackpad | Keyboard with canvas focused |
 | --- | --- | --- |
-| Pan | Drag anywhere on the artwork or background, or scroll in either axis. Space + drag and middle-button drag also pan over the grip. | |
+| Pan | Drag outside the selected object or scroll in either axis. Space + drag and middle-button drag always pan, even over a selection or grip. | |
 | Zoom | Pinch or Ctrl / ⌘ + wheel around the pointer | + and − around the view center |
 | Fit and recenter | Click the zoom percentage | 0 |
 | Select | Click the topmost visible pixel in either view. Click empty space to clear. | ↑ or ↓ to step through layers, Esc to clear |
 | Select through overlaps | Right-click for a temporary list at that pixel, or Alt / Option + click repeatedly to cycle | ↑ or ↓ in the list, Enter to choose, Esc to dismiss |
+| Move in X and Y | Select a layer in flat view, then drag its pixels. Hold Shift **after starting** the drag to lock the dominant axis. | Esc cancels the drag |
 | Adjust separation | Shift + drag left to expand or right to collapse. Shift + scroll or drag the layers label above the prompt for continuous adjustment. Click the label to toggle. | ← or → for steps, Shift + ← or → for full expansion or collapse |
 | Explore depth | Alt / Option + scroll while expanded. Reverse to return. | 0 also resets depth |
-| Change stacking order | In the expanded view, drag the selected layer’s grip down-left to bring it forward or up-right to send it back. Release to commit, Esc to cancel. | Shift + ↑ or ↓ in either view, or arrow keys on the focused grip |
+| Change stacking order (Z) | Click the selected layer’s number to move one step or all the way to the front or back. In the expanded view, drag the grip down-left to bring it forward or up-right to send it back. | Shift + ↑ or ↓ in either view, or arrow keys on the focused grip |
+| Undo or redo | Each released drag or menu action is one edit. View changes stay independent. | Ctrl / ⌘ + Z to undo, Ctrl / ⌘ + Shift + Z to redo |
 
-On touchscreens, tap to select, drag to pan, and use two fingers to pinch and pan together. Drag the layers label for spacing and the selected plane’s grip to reorder.
+On touchscreens, tap to select, drag the selected object to move it and use two fingers to pinch and pan together. Drag the layers label for spacing and the selected plane’s grip to reorder.
 
-Ordinary drags and scrolling always navigate, so diagonal trackpad movement cannot accidentally open the stack. A modifier or the existing layers label makes spacing deliberate. Only a grip drag or an explicit keyboard command edits the stack. The drag previews the order until release, and a second touch or loss of focus cancels the preview.
+The first click selects an object so a casual drag over an unselected image still pans. The app decides what a drag does at press time. Shift held before the press adjusts spacing. Shift held during a move constrains that move. A second touch, Esc or loss of focus cancels a preview. Single-layer images keep drag-to-pan.
 
-Both views use the original layers’ alpha masks and projected bounds to pick pixels from front to back. Transparent areas let clicks through. Selection follows the layer’s ID when spacing or stacking order changes. Reordering rebuilds the flat composite and leaves each layer’s x and y coordinates intact.
+Both views use alpha masks and projected bounds to pick pixels from front to back. Transparent areas let clicks through. A selected object stays draggable through an overlap, even after moving behind an opaque layer. A click without dragging picks the frontmost visible object. The grabbed pixel stays inside the document. Parts extending past its edges are clipped and reappear when moved back.
 
 Edits live in memory until you close, replace or reload the document. Source files are never overwritten. The prompt accepts text, but generation and automatic layer extraction are disabled. Files are decoded locally and the prompt is never submitted.
 
@@ -86,8 +88,9 @@ The manifest declares the document size in pixels. Layers are listed **back to f
 
 ## Code map
 
-- `src/document/model.ts` defines the document and its immutable reorder operation. An image provider can supply a decoded `ImageDocument<ImageBitmap>` without going through a ZIP.
+- `src/document/model.ts` defines the document and the immutable `setLayerPosition(doc, id, { x, y, z })` operation. X and Y are whole document pixels at the original layer’s top-left corner. Z is the zero-based index in the full back-to-front layer array, including hidden layers. Omit an axis to preserve its value. The on-screen counter numbers visible planes starting at 1.
+- The controller returned by `bindCanvas` supports `editor.position('boat', { x: 900, y: 570, z: 5 })`. It applies a single undoable edit to the active document, updates the composite, masks and spatial planes, and returns whether anything changed. Depth affects occlusion. Scale, perspective within the source image and lighting stay unchanged.
 - `src/document/manifest.ts` and `import.ts` validate and decode input. `composite.ts` draws a full-resolution flat image and derives cropped textures with alpha masks.
 - `src/canvas/camera.ts` projects parallel planes into the viewport. The same transform drives CSS rendering, inverse hit testing and depth dragging.
-- `src/canvas/renderer.ts` animates the planes. `selection.ts` handles picking and prospective order. `interactions.ts` routes pointer, wheel, pinch and keyboard input. Only a committed reorder changes the document.
+- `src/canvas/renderer.ts` animates the planes and repaints the affected region during a drag. `selection.ts` handles picking and prospective order. `interactions.ts` routes input and keeps up to 100 edits in memory using shared source images.
 - `src/App.tsx` and `src/ui/` provide the drop target, prompt and controls. The app respects reduced-motion preferences.

@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs'
 import { zipSync, strToU8 } from 'fflate'
 import { parseManifest } from '../src/document/manifest.ts'
 import { readArchive, importFile } from '../src/document/import.ts'
-import { reorder } from '../src/document/model.ts'
+import { reorder, setLayerPosition } from '../src/document/model.ts'
+import { shiftedTexture, type Texture } from '../src/document/composite.ts'
 
 const layer = { id: 'sun', name: 'Sun', file: 'sun.png', width: 40, height: 40 }
 const manifest = { version: 1, width: 200, height: 160, layers: [layer] }
@@ -66,4 +67,32 @@ test('a depth edit changes the document, preserves all layer data and can be rev
   assert.deepEqual(reorder(next, 'boat', 'hill'), doc)
   assert.equal(reorder(doc, 'missing', 'hill'), doc)
   assert.equal(reorder(doc, 'sun', 'sun'), doc)
+})
+
+test('one absolute XYZ edit preserves the source, opacity, unrelated layers and hidden order', () => {
+  const doc = read([layer, { ...layer, id: 'hidden', visible: false },
+    { ...layer, id: 'boat', x: -8, y: 30, opacity: .8 }])
+  const next = setLayerPosition(doc, 'boat', { x: 72, y: 14, z: 0 })
+  assert.deepEqual(next.layers[0], { ...doc.layers[2], x: 72, y: 14 })
+  assert.equal(next.layers[1], doc.layers[0])
+  assert.equal(next.layers[2], doc.layers[1])
+  assert.equal(doc.layers[2].x, -8)
+  assert.equal(setLayerPosition(next, 'boat', { x: 45 }).layers[0].y, 14)
+  assert.equal(setLayerPosition(next, 'boat', { z: 2 }).layers[2], next.layers[0])
+  for (const invalid of [{}, { y: 14 }, { z: -1 }, { x: 34, z: 3 }, { z: 1.5 }, { x: NaN }, { y: Infinity }]) {
+    assert.equal(setLayerPosition(next, 'boat', invalid), next)
+  }
+  assert.equal(setLayerPosition(doc, 'missing', { z: 1 }), doc)
+})
+
+test('an in-bounds move reuses the cropped mask and applies the source offset exactly once', () => {
+  const doc = { width: 200, height: 160, name: 'Test', layers: [] }
+  const source = { ...layer, image: {} as ImageBitmap, x: 15, y: 25, visible: true, opacity: 1 }
+  const texture: Texture = { layer: source, x: 18, y: 30, width: 1, height: 1,
+    alpha: Uint8Array.of(255), canvas: {} as HTMLCanvasElement }
+  const next = shiftedTexture(texture, { ...source, x: 100, y: 50 }, doc)!
+  assert.deepEqual([next.x, next.y], [103, 55])
+  assert.equal(next.alpha, texture.alpha)
+  assert.equal(next.canvas, texture.canvas)
+  assert.deepEqual(shiftedTexture(next, source, doc), texture)
 })

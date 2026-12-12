@@ -17,6 +17,7 @@ function setup(t: TestContext, count = 3, reduced = true) {
   }) as unknown as HTMLDivElement
   const state = {
     camera: initialCamera(), selected: null as string | null, edits: [] as ImageDocument[],
+    preview: null as ImageDocument | null,
     info: {} as ViewInfo, picker: null as Picker | null, hits: count > 1 ? ['b', 'a'] : ['a'],
   }
   let frame: FrameRequestCallback | null = null
@@ -29,17 +30,19 @@ function setup(t: TestContext, count = 3, reduced = true) {
   }
   Object.assign(globalThis, runtime)
   const grip = { hidden: true } as HTMLDivElement
+  let layers = doc.layers
   const scene: Renderer = {
     view: c => layout(doc, size, c, count),
     viewport: () => size, grip,
-    layers: doc.layers, hits: () => state.hits,
-    draw(c, id) {
+    get layers() { return layers }, hits: () => state.hits,
+    draw(c, id, _move, _pointer, preview) {
       state.camera = { ...c }
       state.selected = id
+      state.preview = preview
       grip.hidden = !c.open || !id
       return false
     },
-    destroy() {}, reorder(next) { scene.layers = [...next.layers] },
+    destroy() {}, apply(next) { layers = [...next.layers]; return true },
   }
   const editor = bindCanvas(host, scene, doc, d => state.edits.push(d), info => state.info = info, picker => state.picker = picker)
   t.after(() => {
@@ -73,7 +76,7 @@ function setup(t: TestContext, count = 3, reduced = true) {
   return { state, editor, send, click, at, flush }
 }
 
-test('click, cycle and context menu use the same ordered hit list, dragging pans over selection', t => {
+test('click, cycle and context menu use the same ordered hit list, dragging through a hole pans', t => {
   const { state, send, click, editor, flush } = setup(t)
   send('pointerdown')
   send('pointerup', { clientX: 503 })
@@ -95,6 +98,120 @@ test('click, cycle and context menu use the same ordered hit list, dragging pans
   click()
   assert.equal(state.selected, null)
   assert.equal(state.edits.length, 0)
+})
+
+test('dragging a selected flat layer uses document pixels at any zoom and commits once', t => {
+  const { state, send, click, editor, flush } = setup(t)
+  click()
+  send('keydown', { key: '=' })
+  send('wheel', { deltaX: 16, deltaY: 28 })
+  const before = state.camera
+  const { scale } = layout(size, size, before, 3)
+  send('pointerdown')
+  send('pointermove', { clientX: 537, clientY: 278 })
+  assert.equal(state.preview?.layers[1].x, Math.round(37 / scale))
+  assert.equal(state.preview?.layers[1].y, Math.round(-22 / scale))
+  assert.equal(state.edits.length, 0)
+  send('pointerup', { clientX: 571, clientY: 263 })
+  assert.equal(state.edits.length, 1)
+  const moved = state.edits[0].layers[1]
+  assert.deepEqual([moved.id, moved.x, moved.y], ['b', Math.round(71 / scale), Math.round(-37 / scale)])
+  assert.equal(state.preview, null)
+  assert.deepEqual(state.camera, before)
+  editor.toggle()
+  flush()
+  editor.arrange(0)
+  flush()
+  assert.equal(state.edits[1].layers[0], moved)
+  editor.toggle()
+  flush()
+  assert.equal(state.info.slot, 0)
+  assert.equal(state.selected, 'b')
+  assert.deepEqual(state.camera, before)
+})
+
+test('Shift after press locks one axis, Space and middle-button drags always pan', t => {
+  const { state, click, send } = setup(t)
+  click()
+  send('pointerdown')
+  send('pointermove', { clientX: 556, clientY: 325 })
+  send('pointerup', { clientX: 556, clientY: 325, shiftKey: true })
+  const first = state.edits[0].layers[1]
+  assert.equal(first.y, 0)
+  assert.ok(first.x > 0)
+  send('pointerdown')
+  send('pointerup', { clientX: 510, clientY: 256, shiftKey: true })
+  const second = state.edits[1].layers[1]
+  assert.equal(first.x, second.x)
+  assert.ok(second.y < 0)
+  send('keydown', { key: ' ' })
+  send('pointerdown')
+  send('pointerup', { clientX: 410, clientY: 330 })
+  send('keyup', { key: ' ' })
+  send('pointerdown', { button: 1 })
+  send('pointerup', { clientX: 430, clientY: 345 })
+  assert.deepEqual(state.camera, { ...initialCamera(), x: -160, y: 75 })
+  assert.equal(state.edits.length, 2)
+})
+
+test('an overlapped selection can move behind another layer, and a tap still picks the front', t => {
+  const { state, click, send } = setup(t)
+  click()
+  click({ altKey: true })
+  assert.equal(state.selected, 'a')
+  send('pointerdown')
+  send('pointerup', { clientX: 8888, clientY: -999 })
+  const layer = state.edits[0].layers[0]
+  assert.deepEqual([layer.id, layer.x, layer.y], ['a', 499, -300])
+  assert.equal(state.selected, 'a')
+  click()
+  assert.equal(state.selected, 'b')
+})
+
+test('interrupting an XY drag discards its preview without adding an undo step', t => {
+  const { state, click, send, editor } = setup(t)
+  click()
+  for (const type of ['pointercancel', 'lostpointercapture', 'keydown', 'blur', 'wheel', 'pointerdown']) {
+    send('pointerdown', { pointerType: 'touch' })
+    send('pointermove', { clientX: 560, pointerType: 'touch' })
+    assert.ok(state.preview)
+    assert.equal(editor.position('b', { z: 0 }), false)
+    send(type, { pointerId: type === 'pointerdown' ? 2 : 1, ctrlKey: type === 'wheel', deltaY: -20, key: 'Escape' })
+    assert.equal(state.preview, null)
+    send('pointerup', { pointerId: 2 })
+    send('pointerup', { clientX: 560 })
+    assert.equal(state.selected, 'b')
+    assert.equal(state.edits.length, 0)
+  }
+  send('keydown', { key: 'z', metaKey: true })
+  assert.equal(state.edits.length, 0)
+})
+
+test('combined placement and depth changes undo and redo independently of camera navigation', t => {
+  const { state, send, editor, click, flush } = setup(t)
+  click()
+  assert.equal(editor.position('b', { x: 70, y: -8, z: 0 }), true)
+  flush()
+  assert.equal(state.info.slot, 0)
+  editor.arrange(2)
+  flush()
+  assert.equal(state.info.slot, 2)
+  send('wheel', { deltaX: 11, deltaY: 5 })
+  const step = (shiftKey = false) => send('keydown', { key: 'z', ctrlKey: true, shiftKey })
+  step()
+  assert.equal(state.info.slot, 0)
+  assert.equal(state.edits.at(-1)?.layers[0].x, 70)
+  step()
+  assert.equal(state.info.slot, 1)
+  assert.equal(state.edits.at(-1)?.layers[1].x, 0)
+  step(true)
+  assert.equal(state.edits.at(-1)?.layers[0].y, -8)
+  assert.equal(editor.position('b', { y: 56 }), true)
+  step(true)
+  assert.equal(state.info.slot, 0)
+  assert.equal(state.edits.at(-1)?.layers[0].y, 56)
+  assert.equal(state.selected, 'b')
+  assert.deepEqual(state.camera, { ...initialCamera(), x: -11, y: -5 })
 })
 
 test('drag and wheel share pan axes, Shift adjusts separation, Alt travels without moving the viewport', t => {

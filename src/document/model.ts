@@ -20,11 +20,23 @@ export function paintable(layer: Layer<unknown>) {
   return layer.visible && layer.opacity > 0
 }
 
-export function reorder<T>(doc: ImageDocument<T>, id: string, targetId: string): ImageDocument<T> {
+/** Absolute document pixels and a zero-based stack index (back to front). */
+export type LayerPosition = Partial<Point & { z: number }>
+
+export function setLayerPosition<T>(doc: ImageDocument<T>, id: string, position: LayerPosition): ImageDocument<T> {
   const from = doc.layers.findIndex(layer => layer.id === id)
-  const to = doc.layers.findIndex(layer => layer.id === targetId)
-  if (from < 0 || to < 0 || from === to) return doc
+  if (from < 0) return doc
+  const layer = doc.layers[from]
+  const { x = layer.x, y = layer.y, z = from } = position
+  if (![x, y, z].every(Number.isSafeInteger) || z < 0 || z >= doc.layers.length) return doc
+  const moved = x !== layer.x || y !== layer.y
+  if (!moved && z === from) return doc
   const layers = [...doc.layers]
-  layers.splice(to, 0, ...layers.splice(from, 1))
+  layers.splice(from, 1)
+  layers.splice(z, 0, moved ? { ...layer, x, y } : layer)
   return { ...doc, layers }
+}
+
+export function reorder<T>(doc: ImageDocument<T>, id: string, targetId: string): ImageDocument<T> {
+  return setLayerPosition(doc, id, { z: doc.layers.findIndex(layer => layer.id === targetId) })
 }

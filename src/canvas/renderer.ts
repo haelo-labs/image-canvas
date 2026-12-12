@@ -1,4 +1,4 @@
-import { flatten, texture, type Texture } from '../document/composite.ts'
+import { flatten, shiftedTexture, texture, type Texture } from '../document/composite.ts'
 import type { ImageDocument, Point, Size } from '../document/model.ts'
 import { clamp, cssMatrix, layout, project, type Camera } from './camera.ts'
 import { hitsAt, pick, previewIndex, type HitPlane, type Move } from './selection.ts'
@@ -69,12 +69,54 @@ export function createRenderer(host: HTMLDivElement, initial: ImageDocument, ass
 
   const viewport = () => ({ width: host.clientWidth, height: host.clientHeight })
   const view = (camera: Camera) => layout(initial, viewport(), camera, planes.length)
-  function reorder(doc: ImageDocument) {
-    planes = doc.layers.flatMap(layer => planes.filter(p => p.texture.layer.id === layer.id))
-    flatten(doc, flat)
+  let committed = initial
+  let displayed = initial
+
+  // During a drag, recompose only the previous and current footprint. Layers
+  // above the moving one still occlude it, even before the edit is committed.
+  function display(doc: ImageDocument) {
+    if (displayed === doc) return
+    const index = doc.layers.findIndex((layer, i) => layer !== displayed.layers[i])
+    if (index >= 0) {
+      const a = displayed.layers[index], b = doc.layers[index]
+      const singleMove = a.id === b.id && doc.layers.every((layer, i) => i === index || layer === displayed.layers[i])
+      const dirty = singleMove ? {
+        x: Math.min(a.x, b.x), y: Math.min(a.y, b.y),
+        width: a.width + Math.abs(a.x - b.x), height: a.height + Math.abs(a.y - b.y),
+      } : undefined
+      flatten(doc, flat, dirty)
+    }
+    displayed = doc
   }
 
-  function draw(camera: Camera, selected: string | null, move: Move | null, pointer: Point | null) {
+  function apply(doc: ImageDocument) {
+    const next = []
+    for (const layer of doc.layers) {
+      const plane = planes.find(p => p.texture.layer.id === layer.id)
+      if (!plane) continue
+      const original = plane.texture.layer
+      if (layer.x !== original.x || layer.y !== original.y) {
+        const shifted = shiftedTexture(plane.texture, layer, doc)
+        if (!shifted) return false
+        if (shifted.canvas !== plane.texture.canvas) {
+          const replacement = makePlane(shifted, plane.slot)
+          plane.element.replaceWith(replacement.element)
+          next.push(replacement)
+          continue
+        }
+        plane.texture = shifted
+      }
+      next.push(plane)
+    }
+    planes = next
+    committed = doc
+    display(doc)
+    return true
+  }
+
+  function draw(camera: Camera, selected: string | null, move: Move | null, pointer: Point | null,
+    preview: ImageDocument | null) {
+    display(preview ?? committed)
     const time = performance.now()
     const blend = reduced.matches ? 1 : 1 - Math.exp(-Math.min(32, time - previous) / 55)
     previous = time
@@ -110,14 +152,20 @@ export function createRenderer(host: HTMLDivElement, initial: ImageDocument, ass
       flat.style.transform = cssMatrix(projection, { ...initial, x: 0, y: 0 })
       hits = planes.map((p, index) => {
         p.slot = index
-        return { texture: p.texture, opacity: 1, projection }
+        const source = p.texture
+        const layer = preview && source.layer.id === selected && preview.layers.find(l => l.id === selected)
+        const texture = layer ? { ...source,
+          x: source.x + layer.x - source.layer.x, y: source.y + layer.y - source.layer.y,
+        } : source
+        return { texture, opacity: 1, projection }
       })
     }
 
-    const hover = pointer && !move && order.length > 1 ? pick(hits, pointer)?.id : null
-    host.style.cursor = hover ? 'pointer' : 'grab'
     const activeIndex = order.findIndex(p => p.texture.layer.id === selected)
     const active = hits[activeIndex]
+    const hover = pointer && !move && order.length > 1 ? pick(hits, pointer)?.id : null
+    const movable = !expanded && pointer && active && order.length > 1 && pick([active], pointer)
+    host.style.cursor = movable ? 'move' : hover ? 'pointer' : 'grab'
     const over = !expanded && hover && hover !== selected ? hits.find(h => h.texture.layer.id === hover) : null
     hoverBox.hidden = !over
     if (over) positionFrame(hoverBox, over, scale, 1.15)
@@ -158,7 +206,7 @@ export function createRenderer(host: HTMLDivElement, initial: ImageDocument, ass
     return animating
   }
   return {
-    draw, reorder, view, viewport, grip,
+    draw, apply, view, viewport, grip,
     get layers() { return planes.map(p => p.texture.layer) },
     hits: (p: Point) => hitsAt(hits, p).map(hit => hit.id),
     destroy: () => host.replaceChildren(),

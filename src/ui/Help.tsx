@@ -15,14 +15,16 @@ export function Help() {
         <h2 id="help-title">Canvas controls</h2>
         <p>Open a layered ZIP or try the sample to explore depth. PNG, JPEG and WebP files open as a single layer.</p>
         <dl>
-          <div><dt>Pan</dt><dd>Drag or scroll with two fingers</dd></div>
+          <div><dt>Pan</dt><dd>Scroll, drag the background or Space + drag</dd></div>
           <div><dt>Zoom</dt><dd>Pinch or Ctrl / ⌘ + wheel</dd></div>
           <div><dt>Fit view</dt><dd>Click the zoom percentage or press 0</dd></div>
           <div><dt>Select</dt><dd>Click an object</dd></div>
+          <div><dt>Move</dt><dd>Drag a selected object in flat view. Hold Shift after starting to lock one axis.</dd></div>
           <div><dt>Overlaps</dt><dd>Right-click or Alt / Option + click</dd></div>
           <div><dt>Layer spacing</dt><dd>Shift + drag left or right, or Shift + scroll</dd></div>
           <div><dt>Explore depth</dt><dd>Alt / Option + scroll while expanded</dd></div>
-          <div><dt>Reorder</dt><dd>Drag the grip ↙ forward or ↗ back</dd></div>
+          <div><dt>Reorder</dt><dd>Click the layer number or drag the expanded grip ↙ forward or ↗ back</dd></div>
+          <div><dt>Undo / redo</dt><dd>Ctrl / ⌘ + Z, add Shift to redo</dd></div>
         </dl>
         <p>Click the layers label above the prompt to expand or collapse. Drag the label for precise spacing.</p>
         <p>Use ← and → for spacing, ↑ and ↓ to select, and Shift + ↑ or ↓ to reorder. Esc cancels a drag or clears selection.</p>

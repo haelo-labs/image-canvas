@@ -359,6 +359,29 @@ textarea::placeholder { color: #97979f }
 .layer-picker button[aria-checked=true] { color: #d3cbff }
 .picker-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .picker-position { text-align: right; color: #aaaab2; font-variant-numeric: tabular-nums }
+.layer-order { position: relative; pointer-events: auto; font-variant-numeric: tabular-nums }
+.layer-order summary {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  color: #b9b9c3;
+  cursor: pointer;
+  padding: 6px 0;
+  margin: -6px 0;
+  border-radius: 6px;
+}
+.layer-order summary::-webkit-details-marker { display: none }
+.layer-order summary:hover, .layer-order[open] summary { color: white }
+.layer-order summary:focus-visible { outline: 2px solid #c5bef8; outline-offset: 3px }
+.order-menu {
+  left: 50%;
+  bottom: calc(100% + 12px);
+  translate: -50% 0;
+  color: #f0f0f2;
+  text-shadow: none;
+}
+.order-menu button { grid-template-columns: 16px 1fr }
+.order-menu button:disabled { opacity: .4; background: none }
 .error {
   pointer-events: auto;
   white-space: normal;

@@ -10,15 +10,21 @@ function surface(width: number, height: number) {
 }
 
 /** Composite once in document pixels, then scale the result as one image. */
-export function flatten(doc: ImageDocument, target?: HTMLCanvasElement) {
+export function flatten(doc: ImageDocument, target?: HTMLCanvasElement, dirty?: Rect) {
   const ctx = target?.getContext('2d') ?? surface(doc.width, doc.height)
+  ctx.save()
+  if (dirty) {
+    ctx.beginPath()
+    ctx.rect(dirty.x, dirty.y, dirty.width, dirty.height)
+    ctx.clip()
+  }
   ctx.clearRect(0, 0, doc.width, doc.height)
   for (const layer of doc.layers) {
     if (!paintable(layer)) continue
     ctx.globalAlpha = layer.opacity
     ctx.drawImage(layer.image, layer.x, layer.y)
   }
-  ctx.globalAlpha = 1
+  ctx.restore()
   return ctx.canvas
 }
 
@@ -26,6 +32,19 @@ export interface Texture extends Rect {
   layer: Layer
   canvas: HTMLCanvasElement
   alpha: Uint8Array
+}
+
+// Most moves reuse the existing cropped bitmap and mask. At the document
+// edge, recrop from the source on release so moving back restores lost pixels.
+export function shiftedTexture(current: Texture, layer: Layer, doc: ImageDocument) {
+  const inside = (r: Rect) => r.x >= 0 && r.y >= 0 &&
+    r.x + r.width <= doc.width && r.y + r.height <= doc.height
+  if (!inside(current.layer) || !inside(layer)) return texture(layer, doc)
+  return {
+    ...current, layer,
+    x: current.x + layer.x - current.layer.x,
+    y: current.y + layer.y - current.layer.y,
+  }
 }
 
 /** Clip to document, then remove transparent gutters without touching the actual layer. */

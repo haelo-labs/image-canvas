@@ -1,5 +1,5 @@
-import type { ImageDocument, Point } from '../document/model.ts'
-import { reorder } from '../document/model.ts'
+import type { ImageDocument, Layer, LayerPosition, Point } from '../document/model.ts'
+import { reorder, setLayerPosition } from '../document/model.ts'
 import { changeOpening, clamp, draggedIndex, initialCamera, unproject, zoomAt } from './camera.ts'
 import type { Renderer } from './renderer.ts'
 import { cycleAt, type Move } from './selection.ts'
@@ -21,6 +21,7 @@ type Intent =
   | { kind: 'pan' }
   | { kind: 'pick'; ids: string[]; cycle: boolean }
   | { kind: 'spread'; hint: boolean }
+  | { kind: 'translate'; layer: Layer; scale: number; grab: Point; onClick: string }
   | { kind: 'reorder'; from: number; grab: Point }
 
 type Gesture = {
@@ -45,6 +46,10 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
   let gesture: Gesture | null = null
   let pointer: Point | null = null
   let move: Move | null = null
+  let preview: ImageDocument | null = null
+  // Snapshots share the decoded images. A drag adds just one history entry.
+  const past: ImageDocument[] = []
+  const future: ImageDocument[] = []
   let space = false
   let travelGoal = 0
   let spreadGoal: number | null = null
@@ -66,8 +71,12 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
     }
     if (reduced.matches || Math.abs(camera.travel - travelGoal) < 0.0005) camera.travel = travelGoal
     else camera.travel += (travelGoal - camera.travel) * (1 - Math.exp(-dt / 68))
-    const animating = scene.draw(camera, selected, move, gesture?.active || space || touches.size > 1 ? null : pointer)
-    if (gesture?.active) host.style.cursor = gesture.intent.kind === 'spread' ? 'ew-resize' : 'grabbing'
+    const hover = gesture?.active || space || touches.size > 1 ? null : pointer
+    const animating = scene.draw(camera, selected, move, hover, preview)
+    if (gesture?.active) {
+      const kind = gesture.intent.kind
+      host.style.cursor = kind === 'spread' ? 'ew-resize' : kind === 'translate' ? 'move' : 'grabbing'
+    }
     const layers = scene.layers
     const index = layers.findIndex(l => l.id === selected)
     const info: ViewInfo = {
@@ -75,7 +84,7 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
       overlay: camera.zoom > 1 || Math.abs(camera.y) > 16 || Math.abs(camera.travel) > .5,
       hasGrip: !scene.grip.hidden,
       selection: layers[index]?.name, slot: move ? Math.round(move.slot) : index,
-      count, moving: !!move,
+      count, moving: !!move || !!preview,
     }
     const key = JSON.stringify(info)
     if (lastInfo !== key) { onInfo(info); lastInfo = key }
@@ -87,6 +96,7 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
   function cancel() {
     gesture = null
     move = null
+    preview = null
     invalidate()
   }
   function focus() {
@@ -122,12 +132,40 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
     travelGoal = clamp(travelGoal - delta / 180, -limit, limit)
     invalidate()
   }
-  function commit(from: number, to: number) {
-    if (from === to) return
-    const { layers } = scene
-    doc = reorder(doc, layers[from].id, layers[to].id)
-    scene.reorder(doc)
+  function apply(next: ImageDocument, history: ImageDocument[]) {
+    if (next === doc || !scene.apply(next)) return false
+    history.push(doc)
+    if (history.length > 100) history.shift()
+    doc = next
     onChange(doc)
+    invalidate()
+    return true
+  }
+  function edit(next: ImageDocument) {
+    if (!apply(next, past)) return false
+    future.length = 0
+    return true
+  }
+  function undo(redo = false) {
+    const source = redo ? future : past
+    const next = source.at(-1)
+    if (next && apply(next, redo ? past : future)) source.pop()
+  }
+  function position(id: string, value: LayerPosition) {
+    if (gesture || touches.size || !scene.layers.some(layer => layer.id === id)) return false
+    return edit(setLayerPosition(doc, id, value))
+  }
+  function commit(from: number, to: number) {
+    const { layers } = scene
+    if (from === to || !layers[from] || !layers[to]) return
+    edit(reorder(doc, layers[from].id, layers[to].id))
+  }
+  function arrange(slot: number) {
+    if (gesture || touches.size) return
+    commit(scene.layers.findIndex(l => l.id === selected), slot)
+    travelGoal = 0
+    focus()
+    invalidate()
   }
   function local(e: {clientX: number; clientY: number}) {
     const rect = host.getBoundingClientRect()
@@ -144,7 +182,15 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
       const grab = unproject(scene.view(camera).plane(from), start)
       return { kind: 'reorder', from, grab }
     }
-    return { kind: 'pick', ids: scene.hits(start), cycle: e.altKey }
+    const ids = scene.hits(start)
+    // A selected shape remains draggable through an overlap. A plain click
+    // without movement still picks the frontmost visible pixel.
+    if (!camera.open && spreadGoal === null && count > 1 && selected && ids.includes(selected) && !e.altKey) {
+      const layer = scene.layers.find(l => l.id === selected)!
+      const view = scene.view(camera)
+      return { kind: 'translate', layer, scale: view.scale, grab: unproject(view.plane(0), start), onClick: ids[0] }
+    }
+    return { kind: 'pick', ids, cycle: e.altKey }
   }
   function down(e: PointerEvent, hint = false) {
     if (e.button !== 0 && e.button !== 1) return
@@ -194,6 +240,21 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
         y: g.start.y + (pointer.y - g.start.y) * speed }
       const slot = draggedIndex(view, intent.from, intent.grab, target, count)
       move = { from: intent.from, slot }
+    } else if (intent.kind === 'translate') {
+      const { layer, scale, grab } = intent
+      // Use the entire displacement from the press, never rounded frame deltas.
+      // Keep the grabbed source pixel on the artboard so the layer stays reachable.
+      let x = Math.round((pointer.x - g.start.x) / scale)
+      let y = Math.round((pointer.y - g.start.y) / scale)
+      if (e.shiftKey) {
+        if (Math.abs(x) >= Math.abs(y)) y = 0
+        else x = 0
+      }
+      const gx = Math.floor(grab.x), gy = Math.floor(grab.y)
+      preview = setLayerPosition(doc, layer.id, {
+        x: layer.x + clamp(x, -gx, doc.width - 1 - gx),
+        y: layer.y + clamp(y, -gy, doc.height - 1 - gy),
+      })
     } else if (intent.kind === 'spread') {
       expand(-dx)
     } else {
@@ -207,7 +268,9 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
     if (gesture?.id === e.pointerId && e.type === 'pointerup') {
       motion(e)
       const intent = gesture.intent
-      if (move) commit(move.from, Math.round(move.slot))
+      if (preview) edit(preview)
+      else if (move) commit(move.from, Math.round(move.slot))
+      else if (!gesture.active && intent.kind === 'translate') selected = intent.onClick
       else if (!gesture.active && intent.kind === 'pick') {
         selected = intent.cycle ? cycleAt(intent.ids, selected) : intent.ids[0] ?? null
       } else if (!gesture.active && intent.kind === 'spread') tapHint = intent.hint
@@ -282,6 +345,12 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
   }
 
   function key(e: KeyboardEvent) {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'z') {
+      e.preventDefault()
+      if (gesture || touches.size) cancel()
+      else undo(e.shiftKey)
+      return
+    }
     if (e.ctrlKey || e.metaKey || e.altKey) return
     if ((gesture || touches.size) && e.key !== 'Escape') return
     const index = scene.layers.findIndex(l => l.id === selected)
@@ -338,7 +407,7 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
   observer.observe(host)
   focus()
   invalidate()
-  return { fit, toggle, select, beginSpread: (e: PointerEvent) => down(e, true), destroy() {
+  return { fit, toggle, select, arrange, position, beginSpread: (e: PointerEvent) => down(e, true), destroy() {
     controller.abort()
     observer.disconnect()
     cancelAnimationFrame(frame)

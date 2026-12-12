@@ -8,6 +8,7 @@ import { DropSymbol } from './ui/DropSymbol.tsx'
 import { Prompt } from './ui/Prompt.tsx'
 import { Help } from './ui/Help.tsx'
 import { LayerPicker } from './ui/LayerPicker.tsx'
+import { LayerOrder } from './ui/LayerOrder.tsx'
 
 import logo from './assets/mark.svg'
 import thumb from './assets/last-light.webp'
@@ -20,7 +21,10 @@ function Hint({ info, editor }: { info: ViewInfo; editor: ReturnType<typeof bind
   if (info.count === 1) return <span>Single layer <b>·</b> Drag to pan <b>·</b> Pinch to zoom</span>
   return <>
     {info.selection && <>
-      <strong>{info.selection}</strong><b>{info.slot + 1} / {info.count}</b><b>·</b>
+      <strong>{info.selection}</strong>
+      {info.moving ? <b>{info.slot + 1} / {info.count}</b> :
+        <LayerOrder slot={info.slot} count={info.count} arrange={slot => editor?.arrange(slot)}/>}
+      <b>·</b>
     </>}
     {info.moving ? 'Release to place' :
       <button className="spread" aria-label={info.expanded ? 'Collapse layers' : 'Expand layers'}
@@ -30,7 +34,8 @@ function Hint({ info, editor }: { info: ViewInfo; editor: ReturnType<typeof bind
         <Layers size={15}/>{info.expanded ? 'Collapse layers' : `Expand ${info.count} layers`}
       </button>}
     {!info.moving && <span className="tip">{info.hasGrip ? 'Drag the grip to reorder'
-      : info.expanded ? 'Alt + scroll to explore' : 'Shift + drag horizontally'}</span>}
+      : info.expanded ? 'Alt + scroll to explore'
+      : info.selection ? 'Drag to move · Space + drag to pan' : 'Shift + drag horizontally'}</span>}
   </>
 }
 
