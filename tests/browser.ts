@@ -234,18 +234,22 @@ async function run() {
       'missing depth image preserves the supplied layout')
     const positions = scene.objects.map(s=>s.origin)
     let unchanged = false
-    try { await renderSpatial(source,flat.canvas,scene,positions,bg.canvas,job.signal) }
+    try { await renderSpatial(source,flat.canvas,scene,positions,{after:bg.canvas},job.signal) }
     catch { unchanged=true }
     check(unchanged && requests.length===calls+1,'unchanged placement never submits an image request')
     const changed = surface(512,512)
     changed.fillStyle='#ff0000'
     changed.fillRect(0,0,512,512)
     positions[0]={ ...positions[0],x:0 }
-    fixtures.push({text:'', assets:[await photo(changed.canvas)]})
-    const rendered = await renderSpatial(source,flat.canvas,scene,positions,bg.canvas,job.signal)
+    const walker = { id:1, action:'move', subject:'the man in white', destination:'to the center of the courtyard' }
+    const seated = { id:2, action:'remove', subject:'the seated visitor', destination:'' }
+    const camera = 'Retake the photo looking toward the entrance, showing the right wall.'
+    const plan = (camera:string,edits:typeof walker[]) => ({text:JSON.stringify({camera,edits}), assets:[]})
+    fixtures.push(plan('',[walker]),{text:'', assets:[await photo(changed.canvas)]})
+    const rendered = await renderSpatial(source,flat.canvas,scene,positions,{before:fg.canvas,after:bg.canvas},job.signal)
     const change = requests.at(-1)!
-    check(requests.length===calls+2 && change.task==='mask' && change.images.length===3 &&
-      change.images[1].mimeType==='image/png' && change.prompt.includes('Walker') &&
+    check(requests.length===calls+3 && requests.at(-2)?.task==='spatialPlan' && change.task==='mask' && change.images.length===3 &&
+      change.images[1].mimeType==='image/png' && change.prompt.includes(walker.subject) && change.prompt.includes(walker.destination) &&
       change.prompt.includes('positions, scale, depth and occlusion'),
       'one masked image request includes the locked camera guide and moved subject')
     const composite=flatten(rendered.doc).getContext('2d')!
@@ -256,16 +260,16 @@ async function run() {
     dispose(rendered.doc)
     fixtures.push({ text: '', assets: [await photo(changed.canvas)] })
     const deletion = await renderSpatial(source, flat.canvas, scene,
-      scene.objects.map((s,i) => i === 0 ? null : s.origin), bg.canvas, job.signal)
+      scene.objects.map((s,i) => i === 0 ? null : s.origin), {after:bg.canvas}, job.signal)
     const repaired = flatten(deletion.doc).getContext('2d')!
     check(deletion.doc.layers.length === 1 && deletion.doc.layers[0].id === source.layers[0].id &&
       repaired.getImageData(340,350,1,1).data[0] === 255 && repaired.getImageData(20,20,1,1).data[0] === 0x9b &&
       same(flatten(source),flat.canvas), 'spatial removal keeps one layer and preserves the original for Undo')
     dispose(deletion.doc)
     const frame = { eye: { x: 1, y: 0, z: 0 }, target: { x: 0, y: 0, z: -5 }, horizon: 0.5, focal: 1.2 }
-    fixtures.push({ text: '', assets: [await photo(changed.canvas)] })
+    fixtures.push(plan(camera,[]),{ text: '', assets: [await photo(changed.canvas)] })
     const reframed = await renderSpatial(source, flat.canvas, scene, scene.objects.map(s => s.origin),
-      bg.canvas, job.signal, frame)
+      {before:fg.canvas,after:bg.canvas}, job.signal, frame)
     const shot = requests.at(-1)!
     check(
       shot.images.length === 2 && shot.images[0].data === (await photo(flat.canvas)).data &&
@@ -276,7 +280,7 @@ async function run() {
     )
     check(
       shot.task === 'reframe' &&
-        shot.prompt.includes("photographer's right") &&
+        shot.prompt.includes("photographer's right") && shot.prompt.includes(camera) &&
         shot.ratio === '1:1' &&
         reframed.doc.layers.length === 1 &&
         reframed.doc.width === source.width &&
@@ -302,19 +306,33 @@ async function run() {
     const start = requests.length
     const origins = dense.objects.map(s => s.origin)
     const movedSubjects = origins.map((p, i) => i === 1 ? null : i ? p : { ...p, x: p.x+0.25, z: p.z*1.25 })
-    fixtures.push({ text: '', assets: [await photo(changed.canvas)] })
-    const movedView = await renderSpatial(other, flat.canvas, dense, movedSubjects, fg.canvas, job.signal, frame)
+    const guides = {before:bg.canvas,after:fg.canvas}
+    fixtures.push(plan(camera,[seated,walker]),{ text: '', assets: [await photo(changed.canvas)] })
+    const movedView = await renderSpatial(other, flat.canvas, dense, movedSubjects, guides, job.signal, frame)
+    const planningJob = requests.at(-2)!
     const movedJob = requests.at(-1)!
-    check(requests.length === start+1 && movedJob.task === 'reframe' && movedJob.images.length === 2 &&
+    check(planningJob.task === 'spatialPlan' && planningJob.images.length === 3 &&
+      planningJob.images[0].data === (await photo(flat.canvas,1280,true)).data &&
+      planningJob.images[1].data === (await photo(bg.canvas,1280,true)).data &&
+      planningJob.images[2].data === movedJob.images[1].data,
+      'planning compares the photo and both gray views and the renderer gets the identical saved view')
+    check(requests.length === start+2 && movedJob.task === 'reframe' && movedJob.images.length === 2 &&
       movedJob.images[0].data === (await photo(flat.canvas)).data &&
       movedJob.images[1].data === (await photo(fg.canvas, 1280, true)).data,
       'a combined edit uses the guide with the latest placements and the full source')
-    check(movedJob.prompt.includes('Move "Walker"') && movedJob.prompt.includes('position and scale shown') &&
-      movedJob.prompt.includes('Remove "Seated visitor"') && movedJob.prompt.includes("photographer's right"),
+    check(movedJob.prompt.includes('Move the man in white') && movedJob.prompt.includes(walker.destination) &&
+      movedJob.prompt.includes('Remove the seated visitor') && movedJob.prompt.includes("photographer's right") &&
+      movedJob.prompt.includes(camera) && !movedJob.prompt.includes('{'),
       'one reframe combines camera direction, movement and removal')
     check(same(flatten(movedView.doc), changed.canvas) && same(flatten(source), flat.canvas),
       'camera changes allow a completely new background and preserve the original for undo')
     dispose(movedView.doc)
+    fixtures.push(plan(camera,[seated]))
+    let incomplete = false
+    try { await renderSpatial(other,flat.canvas,dense,movedSubjects,guides,job.signal,frame) }
+    catch (e) { incomplete = (e as Error).message.includes('instructions were missing') }
+    check(incomplete && requests.length===start+3 && requests.at(-1)?.task==='spatialPlan',
+      'a plan missing a move never sends an incomplete render')
     const stopped = new AbortController()
     stopped.abort()
     const beforeStop = requests.length
@@ -387,7 +405,7 @@ async function run() {
     fixtures.push({ text: JSON.stringify(fixture), assets: [] }, { text: '', assets: [await photo(halfFrame.canvas)] })
     const panoramaModel = await analyze(wideDoc, panorama.canvas, job.signal)
     const cut = panoramaModel.objects.map((s, i) => i === 0 ? null : s.origin)
-    const wideEdit = await renderSpatial(wideDoc, panorama.canvas, panoramaModel, cut, panorama.canvas, job.signal)
+    const wideEdit = await renderSpatial(wideDoc, panorama.canvas, panoramaModel, cut, {after:panorama.canvas}, job.signal)
     const widePatch = wideEdit.doc.layers.at(-1)!.image
     const sample = surface(2048, 256)
     sample.drawImage(widePatch, 0, 0)
@@ -705,7 +723,7 @@ async function run() {
       replacement.fillStyle = '#4060ff'
       replacement.fillRect(0, 0, 1536, 2048)
       fixtures.push({ text: '', assets: [await photo(replacement.canvas)] })
-      const removed = await renderSpatial(large.doc, renderer.composite, largeScene, removal, opaque.canvas, job.signal)
+      const removed = await renderSpatial(large.doc, renderer.composite, largeScene, removal, {after:opaque.canvas}, job.signal)
       const removalRequest = requests.at(-1)!
       check(removalRequest.task === 'mask' && removalRequest.prompt.includes('Remove "Walker"') &&
         removalRequest.images.length === 3 && removalRequest.images.every(asset => {

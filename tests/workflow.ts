@@ -37,9 +37,17 @@ window.fetch = async (url, init) => {
   if (request.task === 'scene') {
     return Response.json({ text:JSON.stringify(fixture), assets:[map] })
   }
+  if (request.task === 'spatialPlan') {
+    if (request.images.length !== 3) throw new Error('Missing before or after view')
+    const scene = JSON.parse(request.prompt.split('\n').at(-1)!)
+    const edits = scene.objects.flatMap(({ id, action, name }: { id:number; action:string; name:string }) =>
+      action === 'keep' ? [] : [{ id, action, subject: name, destination: action === 'move' ? 'near the steps' : '' }])
+    const camera = scene.camera.changed ? 'Retake the scene from the new viewpoint.' : ''
+    return Response.json({ text: JSON.stringify({ camera, edits }), assets: [] })
+  }
   if (request.task === 'mask') {
     const painted = request.images.length === 2 && request.prompt.includes('Edit only the marked area')
-    if (!painted && (request.images.length !== 3 || !/(Move|Remove) "/.test(request.prompt)))
+    if (!painted && (request.images.length !== 3 || !/(Move|Remove) /.test(request.prompt)))
       throw new Error('Missing placement guide')
     const { width, height } = dimensions(bytes(request.images[0].data))
     if (request.images.some(image => {

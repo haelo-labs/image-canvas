@@ -7,6 +7,7 @@ import { surface } from '../document/composite.ts'
 import { MAX_LAYERS, MAX_TOTAL_PIXELS } from '../document/manifest.ts'
 import type { ImageDocument, Rect, Size } from '../document/model.ts'
 import { bytes, decode, draw } from '../document/raster.ts'
+import { reframePrompt, spatialPrompt, planningPrompt, parseDirections, type Directions } from './instructions.ts'
 import { refineScene } from './depth.ts'
 import {
   changes,
@@ -17,7 +18,6 @@ import {
   type Framing,
   type Placements,
   type Reconstruction,
-  type Subject,
 } from './model.ts'
 
 // A document snapshot is immutable. Undo can revisit it without buying a new
@@ -114,120 +114,6 @@ export function region(size: Size, moves: Moves) {
   return feathered.canvas
 }
 
-// The guide already encodes perspective, scale and occlusion. Use screen
-// coordinates only to disambiguate look-alikes and multiple destinations.
-function describeEdits(
-  model: Reconstruction,
-  moves: Moves,
-  from: (box: Rect) => number[],
-  to: (move: Extract<Moves[number], { action: 'move' }>) => number[] | undefined,
-) {
-  if (!moves.length) return ''
-  const center = ([top, left, bottom, right]: number[]) =>
-    Math.round((left + right) / 20) + '% across and ' + Math.round((top + bottom) / 20) + '% down'
-  const multiple = moves.filter((m) => m.action === 'move').length > 1
-  const lines = moves.map((move) => {
-    const { object } = move
-    const similar = model.objects.some(
-      (o) => o !== object && (o.name === object.name || o.kind === object.kind || (isPerson(o) && isPerson(object))),
-    )
-    const name = JSON.stringify(object.name) + (similar ? ' (originally ' + center(from(object.box)) + ')' : '')
-    if (move.action === 'remove') return 'Remove ' + name + ' and its shadow.'
-    const destination = to(move)
-    if (!destination) return 'Leave ' + name + ' outside the frame.'
-    return (
-      'Move ' +
-      name +
-      ' to the position and scale shown' +
-      (multiple || similar ? ' near ' + center(destination) : '') +
-      '.'
-    )
-  })
-  return ' ' + lines.join(' ') + ' Fill the old locations and match lighting and shadows.'
-}
-
-function isPerson(s: Subject) {
-  return ['walking', 'person', 'seated'].includes(s.kind)
-}
-
-export function spatialPrompt(model: Reconstruction, moves: Moves, box = frameBox) {
-  return (
-    'Edit image 1 within the mask in image 2. Keep the camera fixed. Use image 3 only for final positions, scale, depth and occlusion. Preserve the appearance of image 1.' +
-    describeEdits(model, moves, box, (m) => box(m.target))
-  )
-}
-
-// Name a stationary landmark only when the shot actually faces its front.
-// Side views, an off-center object and a subject moved into frame are
-// poor evidence for "put the camera directly in front of this".
-function frontLandmark(
-  model: Reconstruction,
-  positions: Placements,
-  frame: Framing,
-  shot: ReturnType<typeof shotProjection>,
-) {
-  if (shot.elevation > 45) return
-  let best: Subject | undefined
-  let score = Infinity
-  let runnerUp = Infinity
-  model.objects.forEach((s, i) => {
-    if (!s.hasFront || ['tree', 'conifer', 'sphere', 'terrain'].includes(s.kind)) return
-    if (model.objects.some((other, j) => j !== i && positions[j] && other.name === s.name)) return
-    const p = positions[i]
-    if (!p || p.x !== s.origin.x || p.y !== s.origin.y || p.z !== s.origin.z) return
-    const center = shot.project({ ...p, y: p.y + s.height / 2 })
-    if (!center || Math.abs(center.x - 0.5) > 0.09 || Math.abs(center.y - 0.5) > 0.35) return
-    const facing = Math.atan2(frame.eye.x - p.x, frame.eye.z - p.z)
-    if (Math.cos(facing - s.yaw) < Math.cos(Math.PI / 15)) return
-    const size = (Math.max(s.width / model.aspect, s.height) * frame.focal) / center.depth
-    if (size < 0.12 || size > 1.8) return
-    // Avoid naming an occluded subject. Depth and projected bounds are
-    // sufficient for a conservative check without rendering a second view.
-    const bounds = shot.bounds(s, p)
-    if (!bounds) return
-    const [top, left, bottom, right] = bounds
-    const area = (right - left) * (bottom - top)
-    let covered = 0
-    positions.forEach((q, j) => {
-      if (!q || i === j) return
-      const other = model.objects[j]
-      const point = shot.project({ ...q, y: q.y + other.height / 2 })
-      if (!point || point.depth >= center.depth) return
-      const box = shot.bounds(other, q)
-      if (!box) return
-      const overlapX = Math.max(0, Math.min(right, box[3]) - Math.max(left, box[1]))
-      const overlapY = Math.max(0, Math.min(bottom, box[2]) - Math.max(top, box[0]))
-      covered += overlapX * overlapY
-    })
-    if (covered >= area * 0.5) return
-    const rank = Math.abs(center.x - 0.5) + 0.18 * Math.abs(center.y - 0.5)
-    if (rank < score) {
-      runnerUp = score
-      best = s
-      score = rank
-    } else runnerUp = Math.min(rank, runnerUp)
-  })
-  return runnerUp - score > 0.03 ? best : undefined
-}
-
-// The saved camera is the authority for the shot. A short directional cue
-// helps distinguish a camera orbit from rotating the foreground subject.
-export function reframePrompt(model: Reconstruction, positions: Placements, frame: Framing) {
-  const shot = shotProjection(frame, model.aspect)
-  const focus = frontLandmark(model, positions, frame, shot)
-  const angle = Math.round(Math.abs(shot.azimuth))
-  const side = shot.azimuth < 0 ? 'left' : 'right'
-  const viewpoint =
-    angle >= 175 ? ' from behind' : angle ? ' from ' + angle + " degrees to the photographer's " + side : ''
-  return (
-    'Reframe the photo in image 1' +
-    viewpoint +
-    (focus ? ' with the camera directly in front of ' + JSON.stringify(focus.name) : '') +
-    '. Match the camera angle and crop in image 2, including the background. Use the gray scene for layout only. Keep the style and identities from image 1.' +
-    describeEdits(model, changes(model, positions), frameBox, (m) => shot.bounds(m.object, m.position))
-  )
-}
-
 // Flag a copied background only when a substantial camera move was asked
 // for and there is enough texture outside the edited subjects to compare.
 // Keep the returned photo available to compare, without replaying the job.
@@ -280,6 +166,7 @@ async function maskedRequest(
   guide: HTMLCanvasElement,
   model: Reconstruction,
   moves: Moves,
+  directions?: Directions,
 ) {
   const frame = renderFrame(source)
   const { width, height, size, x, y } = frame
@@ -300,7 +187,11 @@ async function maskedRequest(
     photo(fit(marks, true), 2048),
     photo(fit(guide), 2048, true),
   ])
-  return { frame, marks, request: { task: 'mask' as const, prompt: spatialPrompt(model, moves, frame.box), images } }
+  return {
+    frame,
+    marks,
+    request: { task: 'mask' as const, prompt: spatialPrompt(model, moves, frame.box, directions), images },
+  }
 }
 
 export async function renderSpatial(
@@ -308,28 +199,46 @@ export async function renderSpatial(
   source: HTMLCanvasElement,
   model: Reconstruction,
   positions: Placements,
-  guide: HTMLCanvasElement,
+  { before, after }: { before?: HTMLCanvasElement; after: HTMLCanvasElement },
   signal: AbortSignal,
   framing: Framing | null = null,
+  status?: (message: string) => void,
 ): Promise<Change> {
   signal.throwIfAborted()
-  if (!guide?.width || !guide.height) throw new Error('The placement guide is missing. Reopen Spatial edit.')
-  if (framing)
-    return renderView(
-      doc,
-      source,
-      reframePrompt(model, positions, framing),
-      signal,
-      [await photo(guide, 1280, true)],
-      {
+  const moves = changes(model, positions)
+  if (!framing && !moves.length) throw new Error('Change the scene or framing before rendering.')
+  if (!after?.width || !after.height) throw new Error('The placement guide is missing. Reopen Spatial edit.')
+  let directions: Directions | undefined
+  if (framing || moves.some((m) => m.action === 'move')) {
+    if (!before?.width || !before.height)
+      throw new Error('The original camera view is missing. Reopen Spatial edit.')
+    status?.(framing ? 'Planning the new viewpoint…' : 'Planning the new placement…')
+    const images = await Promise.all([source, before, after].map((c) => photo(c, 1280, true)))
+    const deadline = AbortSignal.timeout(45_000)
+    const job = AbortSignal.any([signal, deadline])
+    try {
+      const { text } = await generate(
+        { task: 'spatialPlan', images, prompt: planningPrompt(model, positions, framing) },
+        job,
+      )
+      job.throwIfAborted()
+      directions = parseDirections(text, model, moves, !!framing)
+    } catch (error) {
+      signal.throwIfAborted()
+      if (deadline.aborted) throw new Error('Planning timed out. Your spatial edits are still here.')
+      throw error
+    }
+    if (framing) {
+      status?.('Rendering the new viewpoint…')
+      return renderView(doc, source, reframePrompt(model, positions, framing, directions), signal, [images[2]], {
         model,
         positions,
         frame: framing,
-      },
-    )
-  const moves = changes(model, positions)
-  if (!moves.length) throw new Error('Change the scene or framing before rendering.')
-  const masked = await maskedRequest(source, guide, model, moves)
+      })
+    }
+  }
+  status?.('Rendering the scene…')
+  const masked = await maskedRequest(source, after, model, moves, directions)
   return renderResult(doc, source, masked.request, signal, masked)
 }
 

@@ -17,7 +17,7 @@ export const ratios = [
   '1:8',
   '8:1',
 ] as const
-export const tasks = ['plan', 'scene', 'reframe', 'image', 'transparent', 'layers', 'svg', 'mask', 'upscale'] as const
+export const tasks = ['plan', 'scene', 'spatialPlan', 'reframe', 'image', 'transparent', 'layers', 'svg', 'mask', 'upscale'] as const
 export type Task = (typeof tasks)[number]
 export type Photo = { data: string; mimeType: 'image/png' | 'image/jpeg' | 'image/webp' }
 export type Asset = { data: string; mimeType: Photo['mimeType'] | 'image/svg+xml' }
@@ -67,6 +67,22 @@ export interface Plan {
 
 const str = { type: 'string' }
 const int = { type: 'integer' }
+export const spatialPlanSchema = {
+  type: 'object',
+  properties: {
+    camera: str,
+    edits: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { id: int, action: { ...str, enum: ['move', 'remove'] }, subject: str, destination: str },
+        required: ['id', 'action', 'subject', 'destination'],
+      },
+    },
+  },
+  required: ['camera', 'edits'],
+}
+
 export const planSchema = {
   type: 'object',
   properties: {

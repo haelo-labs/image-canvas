@@ -10,6 +10,7 @@ import {
   reframeModel,
   planner,
   planSchema,
+  spatialPlanSchema,
   ratios,
   tasks,
   type Asset,
@@ -41,7 +42,7 @@ function validImage(image: Photo) {
 // Pro supports up to 21:9. Use the native wide image model for panoramic
 // ratios and the native mask model for locked-camera edits.
 export function modelFor({ task, ratio }: RequestData) {
-  if (task === 'scene' || task === 'plan') return planner
+  if (task === 'scene' || task === 'plan' || task === 'spatialPlan') return planner
   if (task === 'reframe' && (!ratio || !['1:4', '4:1', '1:8', '8:1'].includes(ratio))) return reframeModel
   return imageModel
 }
@@ -63,6 +64,7 @@ export function payload(input: RequestData) {
     !['1K', '2K', '4K', '8K'].includes(size) ||
     (size === '8K' && !upscale) ||
     (task === 'scene' && (images.length !== 1 || ratio || input.size)) ||
+    (task === 'spatialPlan' && (images.length !== 3 || ratio || input.size)) ||
     (task === 'reframe' && images.length === 0) ||
     (upscale && (images.length !== 1 || prompt || ratio || size === '1K')) ||
     (mask && (images.length < 2 || images[1].mimeType !== 'image/png' || ratio)) ||
@@ -76,11 +78,11 @@ export function payload(input: RequestData) {
   }))
   if (!upscale) parts.push({ text: prompt })
   const generationConfig =
-    task === 'plan' || task === 'scene'
+    task === 'plan' || task === 'scene' || task === 'spatialPlan'
       ? {
           thinkingConfig: { thinkingLevel: task === 'scene' ? 'MEDIUM' : 'LOW' },
           responseMimeType: 'application/json',
-          responseJsonSchema: task === 'scene' ? sceneSchema : planSchema,
+          responseJsonSchema: task === 'scene' ? sceneSchema : task === 'spatialPlan' ? spatialPlanSchema : planSchema,
         }
       : {
           responseModalities: upscale ? ['IMAGE'] : ['TEXT', 'IMAGE'],
@@ -142,7 +144,7 @@ export function normalize(data: Reply, task: RequestData['task']): Result {
     throw new Failure(422, 'No editable SVG was returned. Try a simpler layout with live text.')
   if (task === 'layers' && assets.length < 2)
     throw new Failure(422, 'Separate background and foreground images were missing. Try naming the objects.')
-  const structured = task === 'plan' || task === 'scene'
+  const structured = task === 'plan' || task === 'scene' || task === 'spatialPlan'
   if (structured ? !text.trim() || assets.length > 0 : task === 'layers' ? assets.length > 48 : assets.length !== 1)
     throw new Failure(502, 'Unexpected number of outputs. Try a single composition.')
   return { assets, text: text.slice(0, task === 'scene' ? 64000 : 16000) }

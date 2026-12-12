@@ -159,7 +159,7 @@ export function mountScene(
   }
   setFraming(null)
 
-  function capture(target: HTMLCanvasElement, edge: number) {
+  function capture(target: HTMLCanvasElement, edge: number, lens = locked) {
     const w = Math.max(1, Math.round(edge * Math.min(1, data.aspect)))
     const h = Math.max(1, Math.round(edge * Math.min(1, 1 / data.aspect)))
     target.width = w
@@ -174,7 +174,7 @@ export function mountScene(
     marker.visible = grid.visible = false
     try {
       renderer.setViewport(0, 0, w, h)
-      renderer.render(scene, locked)
+      renderer.render(scene, lens)
       ctx.drawImage(canvas, 0, canvas.height - h, w, h, 0, 0, w, h)
     } finally {
       grid.visible = true
@@ -333,16 +333,35 @@ export function mountScene(
     models.forEach(({ materials }, i) => materials.forEach((m) => m.emissive.setHex(i === selected ? 0x48328b : 0)))
     update()
   }
-  function guide() {
+  function guides(includeOriginal: boolean) {
     if (renderer.getContext().isContextLost()) throw new Error('Reopen Spatial edit to restore the 3D view.')
-    const output = surface(1, 1).canvas
+    const after = surface(1, 1).canvas
     detail(false)
     try {
-      capture(output, 1280)
+      capture(after, 1280)
+      if (!includeOriginal) return { after }
+      // Reuse the full meshes synchronously. A separate lens keeps the saved
+      // camera and OrbitControls untouched, including after a cancelled render.
+      const before = surface(1, 1).canvas
+      const saved = groups.map((group) => ({ position: group.position.clone(), visible: group.visible }))
+      try {
+        groups.forEach((group, i) => {
+          group.visible = true
+          group.position.copy(data.objects[i].origin)
+        })
+        renderer.shadowMap.needsUpdate = true
+        capture(before, 1280, photoCamera(data))
+      } finally {
+        groups.forEach((group, i) => {
+          group.position.copy(saved[i].position)
+          group.visible = saved[i].visible
+        })
+        renderer.shadowMap.needsUpdate = true
+      }
+      return { before, after }
     } finally {
       resize()
     }
-    return output
   }
   resize()
   reset()
@@ -364,7 +383,7 @@ export function mountScene(
   window.addEventListener('blur', () => release(), options)
   return {
     reset,
-    guide,
+    guides,
     highlight,
     framing,
     setFraming,

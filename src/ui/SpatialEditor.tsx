@@ -213,14 +213,13 @@ export function SpatialEditor({ doc, source, close, apply }: Props) {
       ...edits.map((e) => (e.action === 'move' ? 'Move ' : 'Remove ') + e.object.name),
     ].join(' · ')
     try {
-      // Capture the saved photo camera with the final placements, before closing WebGL.
-      const guide = view.current.guide()
+      const guides = view.current.guides(!!framing || edits.some((edit) => edit.action === 'move'))
       setRendering(true)
       dialog.current?.close()
-      const applied = await apply((signal, status) => {
-        status(framing ? 'Rendering the new viewpoint…' : 'Rendering the scene…')
-        return renderSpatial(doc, source, model, positions, guide, signal, framing)
-      }, summary)
+      const applied = await apply(
+        (signal, status) => renderSpatial(doc, source, model, positions, guides, signal, framing, status),
+        summary,
+      )
       if (applied) return
     } catch (e) {
       setError(message(e))
