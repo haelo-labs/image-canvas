@@ -23,6 +23,8 @@ button:not(:disabled, .empty):active { transform: scale(.96) }
 button:focus-visible { outline: 2px solid #c5bef8; outline-offset: 3px }
 .icon { width: 36px; height: 36px; border-radius: 50%; color: #aaaab2; flex-shrink: 0 }
 .icon:hover { color: white; background: #ffffff10 }
+.actions .paint-toggle[aria-pressed=true] { color:#d3cbff; background:#c5bef82b }
+.paint-toggle:disabled { opacity:.45 }
 .lucide { stroke-width: 1.65; flex: none }
 img, canvas { user-select: none; -webkit-user-drag: none }
 .app {
@@ -643,6 +645,9 @@ dialog.discard { color-scheme: dark; color: #f7f7f9; text-align: left }
   .editing .actions { padding-inline:5px }
   .editing .actions .icon { width:32px }
   .editing header { gap:6px; left:12px; right:8px }
+}
+@media (max-width:430px) {
+  .editing .actions:has(.original-hold):has(.history) .fit-view span { display:none }
 }
 @media (max-width:390px) {
   .editing .actions .help { display:none }

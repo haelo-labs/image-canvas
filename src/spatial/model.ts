@@ -53,31 +53,6 @@ export interface Reconstruction extends Camera {
   objects: Subject[]
 }
 
-// For camera instructions in the composer, orbit at the main subject's
-// depth so that a side view reveals parallax in the background without
-// sending a nearby person out of a narrow portrait frame.
-export function cameraView(
-  model: Reconstruction,
-  view: { azimuth?: number; elevation?: number; zoomPercent?: number },
-): Framing {
-  const people = model.objects.filter((s) => ['person', 'walking', 'seated'].includes(s.kind))
-  const main = people.sort((a, b) => b.height / -b.origin.z - a.height / -a.origin.z)[0]
-  const radius = main ? -main.origin.z : -model.original.target.z
-  const target = { x: 0, y: 0, z: -radius }
-  const zoom = (view.zoomPercent ?? 100) / 100
-  const pitch = (clamp(view.elevation ?? 0, -87, 87) * Math.PI) / 180
-  const yaw = ((view.azimuth || (pitch || zoom !== 1 ? 0 : -25)) * Math.PI) / 180
-  return {
-    target,
-    eye: {
-      x: radius * Math.cos(pitch) * Math.sin(yaw),
-      y: radius * Math.sin(pitch),
-      z: radius * (Math.cos(pitch) * Math.cos(yaw) - 1),
-    },
-    focal: model.focal * zoom,
-    horizon: model.horizon,
-  }
-}
 const kinds = [
   'person',
   'walking',

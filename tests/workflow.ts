@@ -35,7 +35,8 @@ window.fetch = async (url, init) => {
     return Response.json({ text:JSON.stringify(fixture), assets:[] })
   }
   if (request.task === 'mask') {
-    if (request.images.length !== 3 || !/"action":"(move|remove)"/.test(request.prompt))
+    const painted = request.images.length === 2 && request.prompt.includes('Edit only the marked area')
+    if (!painted && (request.images.length !== 3 || !/"action":"(move|remove)"/.test(request.prompt)))
       throw new Error('Missing placement guide')
     const { width, height } = dimensions(bytes(request.images[0].data))
     if (request.images.some(image => {
@@ -47,8 +48,8 @@ window.fetch = async (url, init) => {
     frame.fillRect(0, 0, width, height)
     return Response.json({ assets: [await photo(frame.canvas)], text: '' })
   }
-  if (request.task === 'image' && request.prompt.includes('Rephotograph')) {
-    if (request.images.length !== 3 || !request.prompt.includes('"camera":')) throw new Error('Missing camera')
+  if (request.task === 'image' && /Take a new photo|reframe/i.test(request.prompt)) {
+    if (request.images.length !== 1 || request.prompt.includes('{')) throw new Error('Missing camera')
     return Response.json({ assets: [plate], text: '' })
   }
   if (request.task === 'plan')

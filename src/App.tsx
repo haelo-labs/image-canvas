@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from 'react'
-import { Box, Eye, FilePlus2, Layers, LoaderCircle, Scan, X, Undo2, Redo2, Check } from 'lucide-react'
+import { Box, Brush, Eye, FilePlus2, Layers, LoaderCircle, Scan, X, Undo2, Redo2, Check } from 'lucide-react'
 import { dispose, importFile, type ImportedDocument } from './document/import.ts'
 import type { ImageDocument } from './document/model.ts'
 import { createRenderer, prepare } from './canvas/renderer.ts'
@@ -578,6 +578,17 @@ export default function App() {
               )}
               <button
                 type="button"
+                className="icon paint-toggle"
+                aria-label="Paint a region"
+                title={mark?.kind === 'strict' ? 'Exit paint (Esc)' : 'Paint a region'}
+                aria-pressed={mark?.kind === 'strict'}
+                disabled={running || busy || mark?.kind === 'isolate' || !!info?.moving || !!pendingResult.current}
+                onClick={() => markArea(mark ? undefined : 'strict')}
+              >
+                <Brush size={18} />
+              </button>
+              <button
+                type="button"
                 className="fit spatial-entry"
                 aria-label="Spatial edit"
                 title={!ready ? 'Spatial edit requires an API key' : analyzed(sessionDoc)
@@ -594,13 +605,13 @@ export default function App() {
               </button>
               <button
                 type="button"
-                className="fit"
+                className="fit fit-view"
                 title="Fit view (0)"
                 aria-label="Fit view"
                 onClick={() => controller.current?.fit()}
               >
                 <Scan size={16} />
-                {info?.zoom ?? 100}%
+                <span>{info?.zoom ?? 100}%</span>
               </button>
               <Export doc={sessionDoc} original={session?.original} layer={layer} run={save} ready={ready} busy={running} />
               <Help />

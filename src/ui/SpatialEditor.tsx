@@ -209,7 +209,7 @@ export function SpatialEditor({ doc, source, close, apply }: Props) {
       ...edits.map((e) => (e.action === 'move' ? 'Move ' : 'Remove ') + e.object.name),
     ].join(' · ')
     try {
-      const guide = view.current.guide()
+      const guide = framing ? undefined : view.current.guide()
       setRendering(true)
       dialog.current?.close()
       const applied = await apply((signal, status) => {

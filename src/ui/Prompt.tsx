@@ -8,7 +8,6 @@ import {
   Layers,
   MousePointer2,
   Plus,
-  Sparkles,
   Square,
   Type,
   X,
@@ -178,13 +177,7 @@ export function Prompt(props: Props) {
     <>
       {!pending && mark && (
         <div className="brush-controls">
-          <span>
-            {mark.kind === 'isolate'
-              ? 'Tap an object'
-              : mark.kind === 'strict'
-                ? 'Paint to edit'
-                : 'Sketch a guide'}
-          </span>
+          {mark.kind === 'isolate' && <span>Tap an object</span>}
           <button title="Paint" aria-pressed={!brush.erase} onClick={() => setBrush({ ...brush, erase: false })}>
             <Brush size={15} />
           </button>
@@ -239,7 +232,7 @@ export function Prompt(props: Props) {
             e.target.value = ''
           }}
         />
-        {pending ? <button className="icon attach" disabled aria-label="Attach"><Plus size={21}/></button> : <Menu title="Open, attach or mark an area" icon={<Plus size={21} />} className="icon attach">
+        {pending ? <button className="icon attach" disabled aria-label="Attach"><Plus size={21}/></button> : <Menu title="Open, attach or isolate" icon={<Plus size={21} />} className="icon attach">
           <button onClick={props.open}>
             <FolderOpen />
             Open document
@@ -248,22 +241,12 @@ export function Prompt(props: Props) {
             <ImagePlus />
             Add references
           </button>
-          {doc && !mark && (
+          {doc?.layers.length === 1 && !mark && (
             <>
               <hr />
-              {doc.layers.length === 1 && (
-                <button onClick={() => props.markArea('isolate')}>
-                  <MousePointer2 />
-                  Point to isolate
-                </button>
-              )}
-              <button onClick={() => props.markArea('strict')}>
-                <Brush />
-                Paint a strict region
-              </button>
-              <button onClick={() => props.markArea('guide')}>
-                <Sparkles />
-                Sketch a scene guide
+              <button onClick={() => props.markArea('isolate')}>
+                <MousePointer2 />
+                Point to isolate
               </button>
             </>
           )}

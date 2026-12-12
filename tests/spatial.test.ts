@@ -3,7 +3,6 @@ import assert from 'node:assert/strict'
 import { Box3, Vector3 } from 'three'
 import { payload, normalize } from '../server/gemini.ts'
 import {
-  cameraView,
   changes,
   constrain,
   frameBox,
@@ -26,16 +25,14 @@ const origins = scene.objects.map((s) => s.origin)
 const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-6, `${a} vs ${b}`)
 
 test('a camera request changes the shot independently of layer movement or rotation', () => {
-  for (const [prompt, degrees] of [
-    ['reframe the photo as if it was taken from the left edge', -35],
-    ['Take the shot from the right', 25],
-    ['Orbit the camera 45 degrees to the left', -45],
-  ] as const) {
-    const intent = cameraIntent(prompt)!
-    assert.equal(intent.action, 'reframe')
-    assert.equal(intent.target, 'scene')
-    near(shotProjection(cameraView(scene, intent), scene.aspect).azimuth, degrees)
-  }
+  for (const prompt of [
+    'reframe the photo as if it was taken from the left edge',
+    'Take the shot from the right',
+    'Orbit the camera 45 degrees to the left',
+    'Reframe from above',
+    'Tilt the camera up',
+  ])
+    assert.deepEqual(cameraIntent(prompt), { action: 'reframe', target: 'scene' })
   for (const prompt of [
     'rotate the person to the left',
     'move the boat to the left of the camera',
@@ -46,15 +43,9 @@ test('a camera request changes the shot independently of layer movement or rotat
     assert.equal(cameraIntent(prompt), undefined)
 })
 
-test('planned camera shots validate angles, lens changes and scene depth', () => {
-  const plan = parsePlan('{"action":"reframe","azimuth":28,"elevation":22,"zoomPercent":115}')
-  const camera = cameraView(scene, plan)
-  near(shotProjection(camera, scene.aspect).elevation, 22)
-  near(camera.focal, scene.focal * 1.15)
-  assert.throws(() => parsePlan('{"action":"reframe","azimuth":181}'))
-  assert.throws(() => parsePlan('{"action":"reframe","elevation":-91}'))
-  assert.throws(() => parsePlan('{"action":"reframe","zoomPercent":0}'))
-  assert.throws(() => parsePlan('{"action":"edit","azimuth":20}'))
+test('the planner can select a scene reframe without inventing camera parameters', () => {
+  assert.deepEqual(parsePlan('{"action":"reframe","target":"scene"}'), { action: 'reframe', target: 'scene' })
+  assert.throws(() => parsePlan('{"action":"reframe","azimuth":28}'))
 })
 
 test('scene analysis uses exactly one picture, a fixed schema and a text response', () => {
@@ -203,26 +194,19 @@ test('removed objects use only their original footprint alongside moved subjects
   assert.ok(actions[1].to)
 })
 
-test('locked and reframed shots share stable subject IDs and the same starting camera and world anchors', () => {
+test('locked and reframed shots use the same moves and deletions', () => {
   const positions = [null, { ...origins[1], x: 0.1, z: -6 }, ...origins.slice(2)]
   const padded = renderFrame({ width: 720, height: 540 })
   const frame = { ...scene.original, eye: { x: -1, y: 0, z: 0 } }
   const locked = JSON.parse(spatialPrompt(scene, changes(scene, positions), padded.box).split('\n').at(-1)!)
-  const moved = JSON.parse(reframePrompt(scene, positions, frame).split('\n').at(-1)!)
+  const moved = reframePrompt(scene, positions, frame)
   assert.deepEqual(locked.photoArea, [4, 11, 996, 989])
-  assert.deepEqual(locked.original, moved.original)
-  assert.deepEqual(moved.original.eye, { x: 0, y: 0, z: 0 })
-  assert.deepEqual(moved.camera.eye, frame.eye)
-  for (const i of [0, 1]) {
-    const before = locked.subjects[i],
-      after = moved.subjects[i]
-    assert.equal(before.id, after.id)
-    assert.deepEqual(before.originalAnchor, after.originalAnchor)
-    assert.ok(Math.abs(before.originalAnchor.x - origins[i].x) < 0.0001)
-    assert.deepEqual(before.finalAnchor, after.finalAnchor)
-  }
-  assert.equal(moved.subjects[1].finalAnchor.x, 0.1)
-  assert.equal(moved.subjects[1].finalAnchor.z, -6)
+  assert.deepEqual(locked.original.eye, { x: 0, y: 0, z: 0 })
+  assert.equal(locked.subjects[1].finalAnchor.x, 0.1)
+  assert.equal(locked.subjects[1].finalAnchor.z, -6)
+  assert.ok(moved.includes('Remove "' + locked.subjects[0].subject + '"'))
+  assert.ok(moved.includes('Move "' + locked.subjects[1].subject + '"'))
+  assert.doesNotMatch(moved, /originalAnchor|[{}]|Image 2|same framing/)
 })
 
 test('camera requests share an aligned frame and translate coordinates into padding', () => {
@@ -268,15 +252,12 @@ test('reframed coordinates match the live camera on both sides, with pan and an 
     }
     const positions = [null, { ...origins[1], x: -0.2 }, ...origins.slice(2)]
     const prompt = reframePrompt(scene, positions, frame)
-    assert.match(prompt, x < 0 ? /camera is on the LEFT/ : /camera is on the RIGHT/)
-    const { subjects, leftToRight } = JSON.parse(prompt.split('\n').at(-1)!)
-    assert.ok(leftToRight.includes(subjects[2].subject))
-    assert.ok(!leftToRight.includes(subjects[0].subject))
-    assert.equal(subjects[0].action, 'remove')
-    assert.equal(subjects[0].finalBox, undefined)
-    assert.equal(subjects[1].action, 'move')
-    assert.equal(subjects[2].action, 'keep in world')
-    assert.ok(Array.isArray(subjects[2].finalBox))
-    assert.ok(subjects[1].depth < subjects[2].depth)
+    assert.match(prompt, x < 0 ? /photographer's left/ : /photographer's right/)
+    assert.match(prompt, /Look down at a [0-9]+ degree angle/)
+    assert.match(prompt, /ground and background/)
+    const base = projection.project(positions[1]!)!
+    assert.ok(prompt.includes(Math.round(base.x * 100) + '% across and ' + Math.round(base.y * 100) + '% down'))
+    assert.ok(prompt.includes('Remove "' + scene.objects[0].name + '"'))
+    assert.ok(prompt.includes('In this view "'))
   }
 })

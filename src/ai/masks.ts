@@ -36,7 +36,7 @@ export function maskPair(base: HTMLCanvasElement, marks: HTMLCanvasElement, isol
     const data = scene.getImageData(0, 0, width, height).data
     for (let i = 3; i < data.length; i += 4)
       if (data[i] !== 255)
-        throw new Error('Strict regions need an opaque scene. Use a scene guide or edit an individual layer.')
+        throw new Error('Painting needs an opaque image. Add a background or edit an individual layer.')
   }
   const mask = draw(marks, size)
   const pixels = mask.getImageData(0, 0, width, height)

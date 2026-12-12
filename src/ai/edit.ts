@@ -1,6 +1,6 @@
 import { artwork } from '../document/lighting.ts'
 import { workingSize } from '../document/photo.ts'
-import { alphaBounds, flatten, surface } from '../document/composite.ts'
+import { alphaBounds, flatten } from '../document/composite.ts'
 import { checkSize, MAX_LAYERS, MAX_TOTAL_PIXELS } from '../document/manifest.ts'
 import { paintable, type ImageDocument, type Layer, type Rect, type Size } from '../document/model.ts'
 import { bytes, decode, draw, rememberPNG } from '../document/raster.ts'
@@ -18,15 +18,14 @@ import {
   remove,
   simpleSeparation,
 } from './intent.ts'
-import { analyze, renderSpatial } from '../spatial/render.ts'
-import { cameraView } from '../spatial/model.ts'
+import { renderView } from '../spatial/render.ts'
 import { clip, guide, maskPair, maskSize } from './masks.ts'
 import { parsePlan, type Asset, type Photo, type Plan, type RequestData, type Task } from './protocol.ts'
 
 export interface Options {
   prompt: string
   references: Photo[]
-  mark?: { canvas: HTMLCanvasElement; kind: 'strict' | 'guide' | 'isolate' }
+  mark?: { canvas: HTMLCanvasElement; kind: 'strict' | 'isolate' }
 }
 export interface Change {
   doc: ImageDocument
@@ -172,21 +171,8 @@ export async function makeEdit(job: Job): Promise<Change> {
     const { action } = plan
     if (doc && base && action === 'reframe') {
       job.preview?.()
-      status('Mapping foreground and background…')
-      const model = await analyze(doc, base, signal)
-      signal.throwIfAborted()
-      const positions = model.objects.map((s) => s.origin)
       status('Rendering the new viewpoint…')
-      const result = await renderSpatial(
-        doc,
-        base,
-        model,
-        positions,
-        undefined,
-        signal,
-        cameraView(model, plan),
-        options,
-      )
+      const result = await renderView(doc, base, prompt, signal, references)
       return { ...result, doc: context(result.doc, prompt, plan) }
     }
     const active = doc?.layers.filter(paintable) ?? []
@@ -391,6 +377,39 @@ export async function makeEdit(job: Job): Promise<Change> {
       )
     }
 
+    // On a flat photo the patch is an implementation detail. Paint into the
+    // fresh composite so the previous bitmap remains available for Undo.
+    const wantsLayer =
+      /\b(?:(?:new|own|separate|independent|editable|another) layer|as a layer)\b/i.test(prompt) &&
+      !/\b(?:no|don['’]t|do not|avoid|without)\b[^.,!?]*\blayer\b/i.test(prompt)
+    const keepFlat = doc.layers.length === 1 && !doc.layers[0].svg && paintable(doc.layers[0]) && !wantsLayer
+    const saveFlat = async (target: ImageDocument, canvas: HTMLCanvasElement, label: string) => {
+      const image = own(await createImageBitmap(canvas))
+      const original = target.layers[0]
+      const layer = { ...layerFrom(image, original.name, whole(target)), id: original.id }
+      return save({ ...target, layers: [layer] }, label)
+    }
+
+    if (mark?.kind === 'strict') {
+      const inputs = await Promise.all(maskPair(base, mark.canvas).map((canvas) => photo(canvas, 8192)))
+      const result = await render(
+        'mask',
+        'Edit only the marked area and keep registration.',
+        inputs,
+        'Editing the painted pixels…',
+      )
+      const image = await load(result.assets[0])
+      verifyMaskOutput(image, doc)
+      const clipped = clip(image, mark.canvas)
+      if (keepFlat) {
+        base.getContext('2d')!.drawImage(clipped, 0, 0)
+        return await saveFlat(doc, base, 'Region updated')
+      }
+      const patch = own(await createImageBitmap(clipped))
+      const part = await cutout(patch, whole(doc), 'Region edit', false)
+      return save({ ...doc, layers: [...doc.layers, part] }, 'Raster patch added', part.id)
+    }
+
     const scene = await photo(base)
     if (action === 'variation' && plan.ratio && plan.ratio !== matchedRatio(doc) && !selected) {
       const result = await render('image', 'Reframe the entire scene as one new variation. Preserve identity and style.',
@@ -398,37 +417,6 @@ export async function makeEdit(job: Job): Promise<Change> {
       const image = await load(result.assets[0])
       return save({ name: doc.name, width: image.width, height: image.height, layers: [layerFrom(image, doc.name)] },
         'Reframed as one image. Undo restores the previous layers.')
-    }
-    if (mark && mark.kind !== 'isolate') {
-      const hard = mark.kind === 'strict'
-      const inputs = hard
-        ? await Promise.all(maskPair(base, mark.canvas).map((c) => photo(c, 8192)))
-        : [scene, await photo(guide(base, mark.canvas))]
-      const result = await render(
-        hard ? 'mask' : 'image',
-        hard
-          ? 'Edit only the marked area and keep registration.'
-          : 'Edit the first image. The second image is a sketch with violet guides. Remove guides, follow the indicated shape or area. Let surrounding light, shadows and reflections adapt. Keep everything else registered.',
-        inputs,
-        hard ? 'Editing the painted pixels…' : 'Blending the edit into the scene…',
-        hard ? undefined : matchedRatio(doc),
-      )
-      const image = await load(result.assets[0])
-      if (!aligned(image, doc)) throw new Error(wrong)
-      if (hard) verifyMaskOutput(image, doc)
-      const mask = mark.canvas
-      let region = mask
-      if (!hard) {
-        const ctx = surface(doc.width, doc.height)
-        ctx.filter = 'blur(' + Math.max(3, Math.round(doc.width * 0.015)) + 'px)'
-        for (let i = 0; i < 8; i++) ctx.drawImage(mask, 0, 0)
-        ctx.filter = 'none'
-        ctx.drawImage(mask, 0, 0)
-        region = ctx.canvas
-      }
-      const patch = own(await createImageBitmap(clip(image, region)))
-      const part = await cutout(patch, whole(doc), hard ? 'Region edit' : 'Guided edit', false)
-      return save({ ...doc, layers: [...doc.layers, part] }, 'Raster patch added', part.id)
     }
     if (action === 'insert' || action === 'transparent') {
       const result = await render(
@@ -441,6 +429,10 @@ export async function makeEdit(job: Job): Promise<Change> {
       const image = await load(result.assets[0])
       if (!aligned(image, doc)) throw new Error(wrong)
       const part = await cutout(image, whole(doc), plan.names?.at(-1) || prompt)
+      if (keepFlat) {
+        base.getContext('2d')!.drawImage(part.image, part.x, part.y, part.width, part.height)
+        return await saveFlat(doc, base, 'Object added')
+      }
       const layers = [...doc.layers]
       layers.splice(Math.max(0, plan.z ?? layers.length), 0, part)
       return save({ ...doc, layers }, 'Object added', part.id)
@@ -458,14 +450,15 @@ export async function makeEdit(job: Job): Promise<Change> {
       )
       const image = await load(result.assets[0])
       if (!aligned(image, larger)) throw new Error(wrong)
-      // Store just the new margin so moving an existing subject cannot reveal a duplicate.
+      // Only use generated pixels in the new margin.
       const ctx = draw(image, larger)
-      ctx.clearRect(
-        plan.edge === 'left' ? larger.width - doc.width : 0,
-        plan.edge === 'top' ? larger.height - doc.height : 0,
-        doc.width,
-        doc.height,
-      )
+      const x = plan.edge === 'left' ? larger.width - doc.width : 0
+      const y = plan.edge === 'top' ? larger.height - doc.height : 0
+      ctx.clearRect(x, y, doc.width, doc.height)
+      if (keepFlat) {
+        ctx.drawImage(base, x, y)
+        return await saveFlat(larger, ctx.canvas, 'Canvas extended')
+      }
       const part = await cutout(own(await createImageBitmap(ctx.canvas)), whole(larger), 'Extension')
       return save({ ...larger, layers: [part, ...larger.layers] }, 'Canvas extended')
     }

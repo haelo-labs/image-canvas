@@ -33,7 +33,7 @@ export function Help() {
         <p>Photo view shows the composition for your render. Choose <strong>Reframe</strong> to adjust the camera, then <strong>Set frame</strong>. Select <strong>Use 3D view</strong> to copy your current angle or <strong>Original</strong> to restore the photo camera.</p>
         <p>Done &amp; render returns to the canvas to apply your changes. You can also type “Reframe the photo from the left edge” in the canvas. Reframing changes the viewpoint for the entire picture and renders one layer. Undo restores the previous layers.</p>
         <p>Use ← and → for spacing, ↑ and ↓ to select, and Shift + ↑ or ↓ to reorder. Esc cancels a drag or clears selection.</p>
-        <p>Use + to attach references, mark a region, point to an object or edit selected SVG text. Clear the selected layer in the prompt to target the entire scene.</p>
+        <p>Use the top-right brush to paint the area to edit. Press Escape to exit. Use + to attach references, isolate an object or edit selected SVG text.</p>
         <p>Describe what you want in the prompt, including any format, aspect ratio or size. You can ask for separate layers, a transparent asset or an editable SVG.</p>
         <p>Finish a move or resize by deselecting the layer. Collapse the stack after reordering. The editor then uses the full picture to estimate lighting and shadows locally. Hold Show original to compare with the first image.</p>
         <p>AI requests send relevant images, instructions and context to an external service.</p>

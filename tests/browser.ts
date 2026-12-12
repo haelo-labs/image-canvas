@@ -10,8 +10,7 @@ import { dispose, importFile } from '../src/document/import.ts'
 import { createRenderer, prepare } from '../src/canvas/renderer.ts'
 import { initialCamera } from '../src/canvas/camera.ts'
 import { analyze, renderSpatial, retainedBackground } from '../src/spatial/render.ts'
-import { reconstruct, cameraView } from '../src/spatial/model.ts'
-import { projectPhoto } from '../src/spatial/projection.ts'
+import { reconstruct, shotProjection } from '../src/spatial/model.ts'
 import { fixture } from './fixtures/spatial.ts'
 import { openPhoto } from '../src/document/photo.ts'
 import { setLayerPosition } from '../src/document/model.ts'
@@ -32,8 +31,7 @@ function same(a: HTMLCanvasElement, b: HTMLCanvasElement) {
   return x.length === y.length && x.every((v, i) => y[i] === v)
 }
 
-// Measure an actual distant landmark, independently of coordinates in the
-// prompt or model output. The red foreground person stays at the orbit pivot.
+// Project a distant landmark while orbiting around a foreground person.
 function landmarkTest() {
   const scene = surface(800, 600)
   scene.fillStyle = '#426798'
@@ -52,24 +50,17 @@ function landmarkTest() {
     }),
     scene.canvas,
   )
-  function center(azimuth: number) {
-    const camera = cameraView(model, { azimuth })
-    const { projected } = projectPhoto(
-      scene.canvas,
-      model,
-      model.objects.map((s) => s.origin),
-      camera,
-    )
-    const px = pixels(projected)
-    let sum = 0,
-      count = 0
-    for (let i = 0; i < px.length; i += 4)
-      if (px[i] > 200 && px[i + 1] > 150 && px[i + 2] < 65) {
-        sum += (i / 4) % projected.width
-        count++
-      }
-    return sum / count / projected.width
+  const origins = model.objects.map((s) => s.origin)
+  const orbit = (degrees: number) => {
+    const yaw = degrees * Math.PI / 180
+    const radius = -origins[0].z
+    return {
+      ...model.original,
+      target: { x: 0, y: 0, z: -radius },
+      eye: { x: radius * Math.sin(yaw), y: 0, z: radius * (Math.cos(yaw) - 1) },
+    }
   }
+  const center = (degrees: number) => shotProjection(orbit(degrees), model.aspect).project(origins[1])!.x
   check(
     center(-32) < 0.24 && center(32) > 0.43,
     'left and right camera orbits move a background landmark in opposite directions',
@@ -78,11 +69,11 @@ function landmarkTest() {
   sameView.drawImage(scene.canvas, 0, 0)
   sameView.fillStyle = 'black'
   sameView.fillRect(369, 220, 70, 310)
-  const origins = model.objects.map((s) => s.origin)
-  const view = cameraView(model, { azimuth: 35 })
+  const view = {model, positions: origins, frame: orbit(35)}
   check(
-    retainedBackground(scene.canvas, sameView.canvas, model, origins, view) &&
-      !retainedBackground(scene.canvas, sameView.canvas, model, origins, model.original),
+    retainedBackground(scene.canvas, sameView.canvas, view) &&
+      !retainedBackground(scene.canvas, sameView.canvas, {...view, frame: model.original}) &&
+      retainedBackground(scene.canvas, scene.canvas),
     'a copied background with just the person changed is flagged for a camera move',
   )
 }
@@ -256,25 +247,31 @@ async function run() {
       'one masked image request includes the locked camera guide and moved subject')
     const composite=flatten(rendered.doc).getContext('2d')!
     const pixel=(x:number,y:number)=>composite.getImageData(x,y,1,1).data[0]
-    check(rendered.doc.layers[0]===source.layers[0] && pixel(340,350)===255 && pixel(256,350)===255 &&
+    check(rendered.doc.layers.length===1 && rendered.doc.layers[0].id===source.layers[0].id &&
+      same(flatten(source),flat.canvas) && pixel(340,350)===255 && pixel(256,350)===255 &&
       pixel(20,20)===0x9b && pixel(118,151)===0x0c,'both footprints update while the original and unrelated pixels survive')
-    rendered.doc.layers.at(-1)!.image.close()
+    dispose(rendered.doc)
+    fixtures.push({ text: '', assets: [await photo(changed.canvas)] })
+    const deletion = await renderSpatial(source, flat.canvas, scene,
+      scene.objects.map((s,i) => i === 0 ? null : s.origin), bg.canvas, job.signal)
+    const repaired = flatten(deletion.doc).getContext('2d')!
+    check(deletion.doc.layers.length === 1 && deletion.doc.layers[0].id === source.layers[0].id &&
+      repaired.getImageData(340,350,1,1).data[0] === 255 && repaired.getImageData(20,20,1,1).data[0] === 0x9b &&
+      same(flatten(source),flat.canvas), 'spatial removal keeps one layer and preserves the original for Undo')
+    dispose(deletion.doc)
     const frame = { eye: { x: 1, y: 0, z: 0 }, target: { x: 0, y: 0, z: -5 }, horizon: 0.5, focal: 1.2 }
     fixtures.push({ text: '', assets: [await photo(changed.canvas)] })
     const reframed = await renderSpatial(source, flat.canvas, scene, scene.objects.map(s => s.origin),
-      bg.canvas, job.signal, frame)
+      undefined, job.signal, frame)
     const shot = requests.at(-1)!
-    const oldView = (await photo(flat.canvas, 2048, true)).data
     check(
-      shot.images[1].data === (await photo(bg.canvas, 1280, true)).data &&
-        shot.images.every((image) => image.data !== oldView) &&
-        shot.images[0].data !== shot.images[1].data,
-      'reframing sends a projected photo, matching 3D guide and separate details without the old photo',
+      shot.images.length === 1 && shot.images[0].data === (await photo(flat.canvas)).data &&
+        shot.size === '1K' && !shot.prompt.includes('{'),
+      'a spatial reframe uses the original photo and concise camera directions',
     )
     check(
       shot.task === 'image' &&
-        shot.images.length === 3 &&
-        shot.prompt.includes(JSON.stringify(frame)) &&
+        shot.prompt.includes("photographer's right") &&
         shot.ratio === '1:1' &&
         reframed.doc.layers.length === 1 &&
         reframed.doc.width === source.width &&
@@ -290,25 +287,25 @@ async function run() {
       ...source,
       layers: [...source.layers, { ...source.layers[0], id: 'disc', image: await createImageBitmap(fg.canvas) }],
     }
-    fixtures.push({ text: JSON.stringify(fixture), assets: [] }, { text: '', assets: [background] })
+    const beforeReframe = requests.length
+    fixtures.push({ text: '', assets: [background] })
+    const prompt = 'Reframe the photo as if it was taken from the left edge.'
     const left = await makeEdit({
       ...job,
       doc: layeredView,
       layer: layeredView.layers[1],
-      options: { prompt: 'reframe the photo as if it was taken from the left edge', references: [] },
+      options: { prompt, references: [] },
     })
     const leftShot = requests.at(-1)!
     check(
-      requests.at(-2)?.task === 'scene' &&
-        leftShot.task === 'image' &&
-        leftShot.prompt.includes('camera is on the LEFT') &&
-        !leftShot.prompt.includes('same framing') &&
-        left.doc.layers.length === 1 &&
-        layeredView.layers.length === 2,
-      'camera prompt overrides selection and uses full scene geometry',
+      requests.length === beforeReframe + 1 &&
+        leftShot.task === 'image' && leftShot.prompt === prompt &&
+        leftShot.images.length === 1 && leftShot.images[0].data === (await photo(flatten(layeredView))).data &&
+        left.doc.layers.length === 1 && layeredView.layers.length === 2,
+      'camera prompt overrides selection and sends the full composite and exact words in one call',
     )
     fixtures.push(
-      { text: '{"action":"reframe","azimuth":35,"elevation":8}', assets: [] },
+      { text: '{"action":"reframe","target":"scene"}', assets: [] },
       { text: '', assets: [background] },
     )
     const right = await makeEdit({
@@ -318,11 +315,10 @@ async function run() {
     })
     const rightShot = requests.at(-1)!
     check(
-      requests.at(-2)?.task === 'plan' &&
-        rightShot.prompt.includes('camera is on the RIGHT') &&
-        rightShot.images[0].data !== leftShot.images[0].data &&
-        rightShot.images[1].data !== leftShot.images[1].data,
-      'planned reframe reuses analysis and changes both the photographic projection and the geometry',
+      requests.at(-2)?.task === 'plan' && rightShot.task === 'image' &&
+        rightShot.prompt === 'Show the other facade' && rightShot.images.length === 1 &&
+        rightShot.images[0].data === leftShot.images[0].data,
+      'planned reframe uses the same direct photo edit without a second analysis',
     )
     layeredView.layers[1].image.close()
     dispose(left.doc)
@@ -347,7 +343,7 @@ async function run() {
     sample.drawImage(widePatch, 0, 0)
     check(widePatch.width === 2048 && widePatch.height === 256 &&
       sample.getImageData(1350, 168, 1, 1).data[0] === 0 && sample.getImageData(1350, 176, 1, 1).data[0] === 255 &&
-      sample.getImageData(400, 180, 1, 1).data[3] === 0, 'a scaled render loses padding and preserves registration')
+      wideEdit.doc.layers.length === 1 && sample.getImageData(400, 180, 1, 1).data[0] === 0x30, 'a scaled render loses padding and preserves registration')
     widePatch.close()
     fixtures.push(
       { assets: [], text: '{"action":"layers","names":["Paper","Tile"]}' },
@@ -516,11 +512,32 @@ async function run() {
     fixtures.push({ assets: [], text: '{"action":"insert"}' }, { assets: [object], text: '' })
     const inserted = await makeEdit({ ...job, doc: initial, options: { ...job.options, prompt: 'Add a tile' } })
     check(
-      inserted.doc.layers.length === 2 && inserted.doc.layers[0] === initial.layers[0],
-      'new object gets its own plate',
+      inserted.doc.layers.length === 1 && same(flatten(inserted.doc),flat.canvas) && same(flatten(initial),bg.canvas),
+      'adding an object to a flat image keeps it flat',
     )
-    const guide = surface(512, 512)
-    guide.fillRect(111, 22, 80, 40)
+    dispose(inserted.doc)
+    fixtures.push({ assets: [], text: '{"action":"edit","target":"scene"}' }, { assets: [background], text: '' })
+    const erased = await makeEdit({ ...job, doc: source, options: { prompt: 'Remove the tile', references: [] } })
+    check(erased.doc.layers.length === 1 && erased.doc.layers[0].id === source.layers[0].id &&
+      same(flatten(erased.doc),bg.canvas) && same(flatten(source),flat.canvas),
+      'a text-only removal edits one photo without consuming the undo source')
+    dispose(erased.doc)
+    fixtures.push({ assets: [], text: '{"action":"insert"}' }, { assets: [object], text: '' })
+    const separate = await makeEdit({ ...job, doc: initial, options: { prompt: 'Add a tile on its own layer', references: [] } })
+    check(separate.doc.layers.length === 2 && separate.doc.layers[0] === initial.layers[0],
+      'explicitly requesting a separate object layer keeps it editable')
+    separate.doc.layers[1].image.close()
+    const margin = surface(640, 512)
+    margin.fillStyle = '#ff0000'
+    margin.fillRect(0,0,640,512)
+    fixtures.push({assets:[], text:'{"action":"extend","edge":"left"}'}, {assets:[await photo(margin.canvas)],text:''})
+    const extended = await makeEdit({ ...job, doc: source, options: { prompt: 'Extend to the left', references: [] } })
+    margin.drawImage(flat.canvas,128,0)
+    check(extended.doc.layers.length === 1 && same(flatten(extended.doc),margin.canvas),
+      'outpainting keeps a flat photo on one layer and preserves its original pixels')
+    dispose(extended.doc)
+    const marks = surface(512, 512)
+    marks.fillRect(111, 22, 80, 40)
     const blue = surface(512, 512)
     blue.fillStyle = '#3366ff'
     blue.fillRect(0, 0, 512, 512)
@@ -528,16 +545,25 @@ async function run() {
     const patch = await makeEdit({
       ...job,
       doc: source,
-      options: { ...job.options, mark: { kind: 'strict', canvas: guide.canvas } },
+      options: { prompt: 'Remove this without creating a new layer', references: [], mark: { kind: 'strict', canvas: marks.canvas } },
     })
     const reference = surface(512, 512)
     reference.drawImage(flat.canvas, 0, 0)
     reference.fillStyle = '#3366ff'
     reference.fillRect(111, 22, 80, 40)
     check(
-      same(flatten(patch.doc), reference.canvas),
+      patch.doc.layers.length === 1 && same(flatten(patch.doc), reference.canvas) && same(flatten(source),flat.canvas),
       'strict edit rejects every changed pixel beyond the original mask',
     )
+    dispose(patch.doc)
+    fixtures.push({ assets: [await photo(blue.canvas)], text: '' })
+    const paintedStack = await makeEdit({
+      ...job, doc: split.doc, options: { prompt: 'Remove it', references: [], mark: { kind: 'strict', canvas: marks.canvas } },
+    })
+    check(paintedStack.doc.layers.length === split.doc.layers.length + 1 &&
+      split.doc.layers.every((layer,i)=>layer===paintedStack.doc.layers[i]),
+      'painting on a layered image keeps the existing stack editable')
+    paintedStack.doc.layers.at(-1)!.image.close()
     fixtures.push({ assets: [background, background], text: '' })
     let refused = false
     try {

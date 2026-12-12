@@ -128,115 +128,95 @@ For "remove", erase the subject completely without replacing or relocating it. F
   )
 }
 
+// The locked camera stays in world coordinates. Translate it into a short
+// photographic direction and a few visible landmarks for the image model.
 export function reframePrompt(model: Reconstruction, positions: Placements, frame: Framing) {
   const shot = shotProjection(frame, model.aspect)
-  const edits = changes(model, positions)
-  const subjects = model.objects.map((s, i) => {
-    const source = { ...reference(model, s), originalBox: frameBox(s.box) }
-    const p = positions[i]
-    if (!p) return { ...source, action: 'remove' }
-    const box = shot.bounds(s, p)
-    const center = shot.project({ ...p, y: p.y + s.height / 2 })
-    const foot = shot.project(p)
-    return {
-      ...source,
-      action: edits.some((e) => e.object === s) ? 'move' : 'keep in world',
-      finalAnchor: p,
-      finalBox: box ?? 'outside shot',
-      finalCenter: center && [Math.round(center.x * 1000), Math.round(center.y * 1000)],
-      finalContact: foot && [Math.round(foot.x * 1000), Math.round(foot.y * 1000)],
-      depth: center?.depth,
-    }
-  })
-  const { azimuth, elevation } = shot
-  const side = azimuth < 0 ? 'LEFT' : 'RIGHT'
-  const viewpoint =
-    Math.abs(azimuth) < 0.5
-      ? 'The camera faces straight into the scene.'
-      : `The camera is on the ${side} of the original front axis around the aim point, ${Math.abs(azimuth).toFixed(1)} degrees from the original frontal view. ${Math.abs(azimuth) > 90 ? 'See the scene from behind.' : 'See the scene from the front.'} Reveal the original ${side} sides of objects. Never reverse this angle.`
-  // A pan can cross the original camera's X axis without changing the
-  // orbit. Give one direction relative to the aim point, then screen order.
-  const leftToRight = subjects
-    .flatMap((s) =>
-      'finalBox' in s && Array.isArray(s.finalBox) && s.finalCenter
-        ? [{ x: s.finalCenter[0], subject: s.subject }]
-        : [],
+  const angle = Math.round(Math.abs(shot.azimuth))
+  const side = shot.azimuth < 0 ? 'left' : 'right'
+  const lines = [
+    angle
+      ? `Take a new photo of this same scene from ${angle} degrees around to the photographer's ${side}, looking back at the scene.`
+      : 'Take a new photo of this same scene with the following framing.',
+  ]
+  if (angle >= 150) lines.push('Show the scene from behind.')
+  else if (angle > 5)
+    lines.push(
+      `Reveal the ${side} sides of the surroundings and change the perspective of the ground and background.`,
     )
-    .sort((a, b) => a.x - b.x)
-    .map((s) => s.subject)
-  const horizontalFov = (2 * Math.atan((0.5 * model.aspect) / frame.focal) * 180) / Math.PI
-  return (
-    `Rephotograph the ENTIRE scene through the new camera. Image 1 is a rough photographic projection at the FINAL viewpoint. Finish this image edge to edge. Image 2 is the matching 3D geometry guide. Follow its depth, silhouettes and occlusion wherever the projection has gaps, stretched textures or ghosts. Rebuild all gray areas and newly visible surfaces in the original photographic or illustration style.
-The camera moves around a stationary world. Reconstruct the background, horizon, ground, architecture, edges and vanishing points from this viewpoint. Objects fixed in the world must change their image positions according to depth. Do not simulate a camera change by turning the person, mirroring, cropping or pasting the old background. Keep body poses, orientation in world space and identities unless explicitly edited.
-${viewpoint} Elevation ${elevation.toFixed(1)} degrees above the aim point, horizontal field of view ${horizontalFov.toFixed(1)} degrees.
-Use the final projected positions below. Boxes are [top,left,bottom,right] on a 0 to 1000 scale. Centers and contact points are [x,y] from top left and can extend outside the crop. Smaller depth is closer. Preserve the final left-to-right order and partial crops. Keep offscreen objects out of frame. Move each relocated subject once, erase removed subjects and obsolete shadows, and fill vacated areas. Restore newly visible background and match lighting and contact shadows. Preserve real faces, clothing and proportions. No gray clay, proxies, grid or labels.
-${coordinates}\n` + sceneData(model, { camera: frame, leftToRight, subjects })
-  )
-}
+  if (Math.abs(shot.elevation) >= 1)
+    lines.push(
+      `Look ${shot.elevation > 0 ? 'down' : 'up'} at a ${Math.round(Math.abs(shot.elevation))} degree angle.`,
+    )
 
-// Preserve appearance without providing a competing full photo in the old
-// framing. The separate detail crops are never used as a layout reference.
-function details(source: HTMLCanvasElement, model: Reconstruction, positions: Placements) {
-  const score = (s: Subject) =>
-    s.box.width * s.box.height + (['walking', 'person', 'seated'].includes(s.kind) ? 1 : 0)
-  const crops = model.objects
-    .flatMap((s, i) =>
-      positions[i] && (s.box.width < 0.85 || s.box.height < 0.85)
-        ? [{ id: i + 1, box: s.box, weight: score(s) }]
-        : [],
-    )
-    .sort((a, b) => b.weight - a.weight)
-    .slice(0, 6)
-  if (!crops.length) return
-  const cols = Math.min(3, crops.length)
-  const tile = 512
-  const ctx = surface(cols * tile, Math.ceil(crops.length / cols) * tile)
-  ctx.fillStyle = '#242427'
-  ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height)
-  crops.forEach(({ box }, i) => {
-    const w = source.width * box.width,
-      h = source.height * box.height
-    const k = (tile - 16) / Math.max(w, h)
-    const x = ((i % cols) + 0.5) * tile - (w * k) / 2,
-      y = (Math.floor(i / cols) + 0.5) * tile - (h * k) / 2
-    ctx.drawImage(source, box.x * source.width, box.y * source.height, w, h, x, y, w * k, h * k)
-    // A background crop can contain a deleted foreground object.
-    ctx.save()
-    ctx.beginPath()
-    ctx.rect(x, y, w * k, h * k)
-    ctx.clip()
-    model.objects.forEach((s, j) => {
-      if (positions[j] || s.origin.z < model.objects[crops[i].id - 1].origin.z) return
-      ctx.fillRect(
-        x + (s.box.x - box.x) * source.width * k,
-        y + (s.box.y - box.y) * source.height * k,
-        s.box.width * source.width * k,
-        s.box.height * source.height * k,
-      )
+  const { eye, target } = frame
+  const distance = Math.hypot(eye.x - target.x, eye.y - target.y, eye.z - target.z)
+  const scale = (-model.original.target.z * frame.focal) / (distance * model.focal)
+  if (Math.abs(scale - 1) > 0.04)
+    lines.push(`Frame the scene at ${Math.round(scale * 100)}% of its original magnification.`)
+  const aim = shot.project(model.original.target)
+  const location = (x: number, y: number) => `${Math.round(x * 100)}% across and ${Math.round(y * 100)}% down`
+  if (aim && (Math.abs(aim.x - 0.5) > 0.025 || Math.abs(aim.y - model.horizon) > 0.025))
+    lines.push(`The original point of focus now falls ${location(aim.x, aim.y)} the frame.`)
+  lines.push('Keep the subjects facing the same way in the world.')
+
+  const moves = changes(model, positions)
+  const anchors = model.objects
+    .flatMap((s, i) => {
+      const p = positions[i]
+      if (!p || moves.some((m) => m.object === s)) return []
+      const center = shot.project({ ...p, y: p.y + s.height / 2 })
+      if (!center || center.x < 0 || center.x > 1 || center.y < 0 || center.y > 1) return []
+      const shift = Math.hypot(center.x - s.box.x - s.box.width / 2, center.y - s.box.y - s.box.height / 2)
+      return [{ subject: s, center, score: shift * Math.sqrt(s.box.width * s.box.height) }]
     })
-    ctx.restore()
-  })
-  return { canvas: ctx.canvas, ids: crops.map((c) => c.id) }
+    .sort((a, b) => b.score - a.score)
+  const background = anchors.find((a) => !['person', 'walking', 'seated'].includes(a.subject.kind))
+  const other = anchors.find((a) => a !== background)
+  for (const anchor of [background, other]) {
+    if (!anchor) continue
+    const { subject, center } = anchor
+    lines.push(`In this view "${subject.name}" appears ${location(center.x, center.y)} the frame.`)
+  }
+  for (const move of moves) {
+    const name = JSON.stringify(move.object.name)
+    if (move.action === 'remove') lines.push(`Remove ${name} and fill in the background.`)
+    else {
+      const point = shot.project(move.position)
+      const box = shot.bounds(move.object, move.position)
+      lines.push(
+        point && box
+          ? `Move ${name} so its base is ${location(point.x, point.y)} the frame, about ${Math.round((box[2] - box[0]) / 10)}% of frame height tall.`
+          : `Leave ${name} outside the frame.`,
+      )
+    }
+  }
+  return lines.join(' ')
 }
 
 // Flag a copied background only when a substantial camera move was asked
 // for and there is enough texture outside the edited subjects to compare.
 // Keep the returned photo available to compare, without replaying the job.
-export function retainedBackground(
-  source: HTMLCanvasElement,
-  output: HTMLCanvasElement,
-  model: Reconstruction,
-  positions: Placements,
-  frame: Framing,
-) {
-  const shot = shotProjection(frame, model.aspect)
-  if (
-    Math.abs(shot.azimuth) < 5 &&
-    Math.abs(shot.elevation) < 5 &&
-    Math.abs(frame.focal / model.focal - 1) < 0.1 &&
-    Math.hypot(frame.eye.x, frame.eye.y, frame.eye.z) < 0.5
-  )
-    return false
+export function retainedBackground(source: HTMLCanvasElement, output: HTMLCanvasElement, view?: View) {
+  const skip: Rect[] = []
+  if (view) {
+    const { model, positions, frame } = view
+    const shot = shotProjection(frame, model.aspect)
+    if (
+      Math.abs(shot.azimuth) < 5 &&
+      Math.abs(shot.elevation) < 5 &&
+      Math.abs(frame.focal / model.focal - 1) < 0.1 &&
+      Math.hypot(frame.eye.x, frame.eye.y, frame.eye.z) < 0.5
+    )
+      return false
+    model.objects.forEach((s, i) => {
+      const p = positions[i]
+      if (p && p.x === s.origin.x && p.z === s.origin.z && !['person', 'walking', 'seated'].includes(s.kind)) return
+      skip.push(s.box)
+      const r = p && shot.bounds(s, p)
+      if (r) skip.push({ x: r[1] / 1000, y: r[0] / 1000, width: (r[3] - r[1]) / 1000, height: (r[2] - r[0]) / 1000 })
+    })
+  }
   const n = 96
   const sample = (image: HTMLCanvasElement) => {
     const ctx = surface(n, n)
@@ -245,14 +225,6 @@ export function retainedBackground(
   }
   const a = sample(source),
     b = sample(output)
-  const skip: Rect[] = []
-  model.objects.forEach((s, i) => {
-    const p = positions[i]
-    if (p && p.x === s.origin.x && p.z === s.origin.z && !['person', 'walking', 'seated'].includes(s.kind)) return
-    skip.push(s.box)
-    const r = p && shot.bounds(s, p)
-    if (r) skip.push({ x: r[1] / 1000, y: r[0] / 1000, width: (r[3] - r[1]) / 1000, height: (r[2] - r[0]) / 1000 })
-  })
   const difference = (one: Uint8ClampedArray, i: number, two: Uint8ClampedArray, j: number) =>
     Math.abs(one[i] - two[j]) + Math.abs(one[i + 1] - two[j + 1]) + Math.abs(one[i + 2] - two[j + 2])
   let features = 0,
@@ -267,42 +239,6 @@ export function retainedBackground(
       if (difference(a, i, b, i) < 32) matched++
     }
   return features >= 100 && matched / features > 0.9
-}
-
-async function reframeRequest(
-  source: HTMLCanvasElement,
-  model: Reconstruction,
-  positions: Placements,
-  frame: Framing,
-  guide: HTMLCanvasElement | undefined,
-  signal: AbortSignal,
-  direction?: { prompt: string; references: Photo[] },
-): Promise<RequestData> {
-  const { projectPhoto } = await import('./projection.ts')
-  signal.throwIfAborted()
-  const view = projectPhoto(source, model, positions, frame, guide)
-  const refs = details(source, model, positions)
-  const images = await Promise.all([
-    photo(view.projected, 1536, true),
-    photo(view.guide, 1280, true),
-    ...(refs ? [photo(refs.canvas, 1536, true)] : []),
-  ])
-  const instruction = [
-    refs &&
-      `Image 3 contains separate detail crops for identity and materials, ordered by subject ID: ${refs.ids.join(', ')}. Never recreate the grid, borders or original crop angles.`,
-    direction?.references.length && 'Additional images are creative references only.',
-    direction && 'User request: ' + JSON.stringify(direction.prompt),
-    reframePrompt(model, positions, frame),
-  ]
-    .filter(Boolean)
-    .join('\n')
-  return {
-    task: 'image',
-    prompt: instruction,
-    images: [...images, ...(direction?.references ?? [])],
-    size: source.width * source.height > 1_500_000 ? '2K' : '1K',
-    ratio: matchedRatio(source),
-  }
 }
 
 async function maskedRequest(
@@ -341,15 +277,60 @@ export async function renderSpatial(
   guide: HTMLCanvasElement | undefined,
   signal: AbortSignal,
   framing: Framing | null = null,
-  direction?: { prompt: string; references: Photo[] },
 ): Promise<Change> {
-  const moves = changes(model, positions)
-  if (!moves.length && !framing) throw new Error('Change the scene or framing before rendering.')
   signal.throwIfAborted()
-  if (!framing && !guide) throw new Error('The placement guide is missing. Reopen Spatial edit.')
-  const masked = framing ? null : await maskedRequest(source, guide!, model, moves)
-  const request =
-    masked?.request ?? (await reframeRequest(source, model, positions, framing!, guide, signal, direction))
+  if (framing)
+    return renderView(doc, source, reframePrompt(model, positions, framing), signal, [], {
+      model,
+      positions,
+      frame: framing,
+    })
+  const moves = changes(model, positions)
+  if (!moves.length) throw new Error('Change the scene or framing before rendering.')
+  if (!guide) throw new Error('The placement guide is missing. Reopen Spatial edit.')
+  const masked = await maskedRequest(source, guide, model, moves)
+  return renderResult(doc, source, masked.request, signal, masked)
+}
+
+type View = { model: Reconstruction; positions: Placements; frame: Framing }
+
+// Reframe the real composite in one image edit. Only user attachments may
+// add other images. Neither a gray proxy nor a contact sheet is a source.
+export async function renderView(
+  doc: ImageDocument,
+  source: HTMLCanvasElement,
+  prompt: string,
+  signal: AbortSignal,
+  references: Photo[] = [],
+  view?: View,
+): Promise<Change> {
+  signal.throwIfAborted()
+  const large = source.width * source.height > 1_500_000
+  const image = await photo(source, 2048, large || references.length > 0)
+  return renderResult(
+    doc,
+    source,
+    {
+      task: 'image',
+      prompt,
+      images: [image, ...references],
+      size: large ? '2K' : '1K',
+      ratio: matchedRatio(source),
+    },
+    signal,
+    undefined,
+    view,
+  )
+}
+
+async function renderResult(
+  doc: ImageDocument,
+  source: HTMLCanvasElement,
+  request: RequestData,
+  signal: AbortSignal,
+  masked?: Awaited<ReturnType<typeof maskedRequest>>,
+  view?: View,
+): Promise<Change> {
   signal.throwIfAborted()
   const result = await generate(request, signal)
   signal.throwIfAborted()
@@ -368,7 +349,10 @@ export async function renderSpatial(
         throw new Error('The rendered frame changed shape. Your edits are still here.')
       const patch = clip(output, marks, frame)
       const pixels = doc.layers.reduce((n, l) => n + l.image.width * l.image.height, 0)
-      merge = doc.layers.length >= MAX_LAYERS || pixels + patch.width * patch.height > MAX_TOTAL_PIXELS
+      merge =
+        doc.layers.length === 1 ||
+        doc.layers.length >= MAX_LAYERS ||
+        pixels + patch.width * patch.height > MAX_TOTAL_PIXELS
       canvas = merge ? draw(source, doc).canvas : patch
       if (merge) canvas.getContext('2d')!.drawImage(patch, 0, 0, doc.width, doc.height)
     } else {
@@ -381,15 +365,16 @@ export async function renderSpatial(
       ctx.drawImage(output, Math.floor((w - output.width) / 2), Math.floor((h - output.height) / 2))
       canvas = ctx.canvas
     }
-    const unchanged = framing && retainedBackground(source, canvas, model, positions, framing)
+    const framing = !masked
+    const unchanged = framing && retainedBackground(source, canvas, view)
     const image = await createImageBitmap(canvas)
     if (signal.aborted) {
       image.close()
       signal.throwIfAborted()
     }
     const layer = {
-      id: crypto.randomUUID(),
-      name: framing ? 'Reframed photo' : 'Spatial render',
+      id: doc.layers.length === 1 ? doc.layers[0].id : crypto.randomUUID(),
+      name: framing ? 'Reframed photo' : doc.layers.length === 1 ? doc.layers[0].name : 'Spatial render',
       generated: true,
       image,
       width: doc.width,
@@ -405,7 +390,7 @@ export async function renderSpatial(
         ? 'The background appears to have kept the original angle.'
         : framing
           ? 'Photo reframed. Undo restores the previous view.'
-          : merge
+          : merge && doc.layers.length > 1
             ? 'Spatial photo rendered. Undo restores the original layers.'
             : 'Spatial edit applied',
     }
