@@ -28,7 +28,8 @@ import {
   type Position,
   type Reconstruction,
 } from '../spatial/model.ts'
-import { analyze, analyzed, renderSpatial } from '../spatial/render.ts'
+import { estimateDepth } from '../spatial/depth.ts'
+import { analyze, analyzed, renderFrame, renderSpatial } from '../spatial/render.ts'
 import type { mountScene, createStudio } from '../spatial/viewport.ts'
 import './spatial.css'
 
@@ -56,6 +57,7 @@ export function SpatialEditor({ doc, source, close, apply }: Props) {
   const [pan, setPan] = useState(false)
   const [inspect, setInspect] = useState(false)
   const [composing, setComposing] = useState(false)
+  const [angle, setAngle] = useState('')
   const [confirmExit, setConfirmExit] = useState(false)
   const [history, setHistory] = useState<History>({
     past: [],
@@ -127,12 +129,12 @@ export function SpatialEditor({ doc, source, close, apply }: Props) {
       // Verify a usable 3D context before paying for scene analysis.
       renderer = createStudio(canvas.current!)
       if (!analyzed(doc)) finishLoading = loadingScene(renderer)
-      const data = await analyze(doc, source, job.signal).finally(() => {
+      const data = await analyze(doc, source, job.signal, estimateDepth).finally(() => {
         finishLoading?.()
         finishLoading = undefined
       })
       job.signal.throwIfAborted()
-      view.current = mountScene(renderer, data, preview.current!, select, place)
+      view.current = mountScene(renderer, data, preview.current!, select, place, source, setAngle)
       setHistory({ past: [], present: { positions: data.objects.map((s) => s.origin), framing: null }, future: [] })
       setModel(data)
       canvas.current?.focus({ preventScroll: true })
@@ -174,15 +176,18 @@ export function SpatialEditor({ doc, source, close, apply }: Props) {
     )
   }
   function key(e: KeyboardEvent) {
-    if (
-      rendering ||
-      inspect ||
-      composing ||
-      confirmExit ||
-      e.nativeEvent.isComposing ||
-      e.target instanceof HTMLSelectElement
-    )
+    if (rendering || inspect || confirmExit || e.nativeEvent.isComposing || e.target instanceof HTMLSelectElement)
       return
+    if (composing) {
+      if (!e.key.startsWith('Arrow') || e.altKey || e.ctrlKey || e.metaKey) return
+      e.preventDefault()
+      const degrees = e.shiftKey ? 5 : 1
+      view.current?.nudge(
+        e.key === 'ArrowRight' ? degrees : e.key === 'ArrowLeft' ? -degrees : 0,
+        e.key === 'ArrowUp' ? degrees : e.key === 'ArrowDown' ? -degrees : 0,
+      )
+      return
+    }
     if (e.key === 'Backspace' || e.key === 'Delete') {
       e.preventDefault()
       if (!e.repeat && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) removeSubject()
@@ -209,7 +214,7 @@ export function SpatialEditor({ doc, source, close, apply }: Props) {
       ...edits.map((e) => (e.action === 'move' ? 'Move ' : 'Remove ') + e.object.name),
     ].join(' · ')
     try {
-      const guide = framing ? undefined : view.current.guide()
+      const guide = framing ? view.current.projection(renderFrame(doc).size) : view.current.guide()
       setRendering(true)
       dialog.current?.close()
       const applied = await apply((signal, status) => {
@@ -437,14 +442,18 @@ export function SpatialEditor({ doc, source, close, apply }: Props) {
               <div className="studio-instructions">
                 {composing
                   ? pan
-                    ? 'Drag to pan · Scroll or pinch to zoom'
-                    : 'Drag to orbit · Shift + drag to pan · Scroll or pinch to zoom'
+                    ? 'Drag to pan · Scroll to zoom · Arrows rotate 1°'
+                    : 'Drag to orbit · Scroll to zoom · Arrows rotate 1°'
                   : pan
                     ? 'Drag to pan · Scroll to zoom'
                     : subject
                       ? 'Drag to move · ↑ ↓ change depth · Backspace to remove'
                       : 'Drag an object to move · Drag empty space to orbit'}
-                {!composing && (
+                {composing ? (
+                  <span>
+                    <Camera size={13} /> {angle}
+                  </span>
+                ) : (
                   <span>
                     <Camera size={13} /> {framing ? 'New framing locked' : 'Photo framing locked'}
                   </span>

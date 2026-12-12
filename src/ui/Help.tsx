@@ -30,7 +30,7 @@ export function Help() {
         </dl>
         <p>Click the layers label above the prompt to expand or collapse. Drag the label for precise spacing.</p>
         <p>Spatial edit sends a smaller copy of your picture to the AI service for scene analysis. The gray models approximate objects and hidden surfaces. Drag objects to move them, drag empty space to orbit, Shift + drag to pan, and scroll to zoom.</p>
-        <p>Photo view shows the composition for your render. Choose <strong>Reframe</strong> to adjust the camera, then <strong>Set frame</strong>. Select <strong>Use 3D view</strong> to copy your current angle or <strong>Original</strong> to restore the photo camera.</p>
+        <p>Choose <strong>Reframe</strong> to adjust the photo camera. Drag to orbit or use the arrow keys for 1° steps and Shift + arrows for 5°. Gray gaps show areas the camera couldn’t see in the original. Choose <strong>Use 3D view</strong> to copy your workspace angle or <strong>Original</strong> to reset it, then <strong>Set frame</strong>.</p>
         <p>Done &amp; render returns to the canvas to apply your changes. You can also type “Reframe the photo from the left edge” in the canvas. Reframing changes the viewpoint for the entire picture and renders one layer. Undo restores the previous layers.</p>
         <p>Use ← and → for spacing, ↑ and ↓ to select, and Shift + ↑ or ↓ to reorder. Esc cancels a drag or clears selection.</p>
         <p>Use the top-right brush to paint the area to edit. Press Escape to exit. Use + to attach references, isolate an object or edit selected SVG text.</p>

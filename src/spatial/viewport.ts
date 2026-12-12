@@ -23,8 +23,10 @@ import {
 export { loadingScene } from './loading.ts'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { surface } from '../document/composite.ts'
+import { photoSurface } from './surface.ts'
 import { sculpt } from './geometry.ts'
 import {
+  changes,
   constrain,
   sameFraming,
   type Framing,
@@ -56,12 +58,15 @@ export function mountScene(
   preview: HTMLCanvasElement,
   select: (index: number) => void,
   commit: (index: number, position: Position) => void,
+  source: HTMLCanvasElement,
+  reportAngle: (angle: string) => void,
 ) {
   const canvas = renderer.domElement
   const scene = new Scene()
   scene.background = new Color(0xe4e4e9)
   const camera = new PerspectiveCamera(38, 1, 0.02, 500)
   const locked = photoCamera(data)
+  const photo = photoSurface(renderer, data, source)
   const controls = new OrbitControls(camera, canvas)
   const finder = new OrbitControls(locked, preview)
   finder.enabled = false
@@ -82,6 +87,7 @@ export function mountScene(
   const original = data.original
   let horizon = original.horizon
   let composing = false
+  let edited = false
   const span = Math.max(2, bounds.getSize(new Vector3()).length())
   const floor = Math.min(-0.4, bounds.min.y)
   const ground = new Mesh(
@@ -158,26 +164,51 @@ export function mountScene(
   }
   setFraming(null)
 
-  function capture(target: HTMLCanvasElement, edge: number) {
+  // The mesh only represents surfaces facing the original camera.
+  // Keep the editable solids visible when looking at their unseen backs.
+  function frontView() {
+    return Math.abs(finder.getAzimuthalAngle()) < Math.PI / 2
+  }
+
+  function previewDrag() {
+    if (photo && framing()) photo.place(groups.map((group) => (group.visible ? group.position : null)))
+  }
+
+  function capture(target: HTMLCanvasElement, edge: number, clay = false) {
     const w = Math.max(1, Math.round(edge * Math.min(1, data.aspect)))
     const h = Math.max(1, Math.round(edge * Math.min(1, 1 / data.aspect)))
-    if (canvas.width < w || canvas.height < h)
-      renderer.setSize(Math.max(canvas.width, w), Math.max(canvas.height, h), false)
     target.width = w
     target.height = h
+    const ctx = target.getContext('2d')!
+    const shot = framing()
+    if (composing && photo && !shot && !edited) {
+      ctx.drawImage(source, 0, 0, w, h)
+      return
+    }
+    if (canvas.width < w || canvas.height < h)
+      renderer.setSize(Math.max(canvas.width, w), Math.max(canvas.height, h), false)
     grid.visible = false
     renderer.setViewport(0, 0, w, h)
-    renderer.render(scene, locked)
-    target.getContext('2d')!.drawImage(canvas, 0, canvas.height - h, w, h, 0, 0, w, h)
+    renderer.render(!clay && photo && frontView() && (composing || shot) ? photo.scene : scene, locked)
+    ctx.drawImage(canvas, 0, canvas.height - h, w, h, 0, 0, w, h)
     grid.visible = true
   }
   function draw() {
     frame = 0
     marker.visible = false
     if (dirty) {
+      if (drag) previewDrag()
       capture(preview, composing ? 1280 : Math.min(480, canvas.width, canvas.height))
+      if (composing) {
+        const degrees = (radians: number) => Math.round((radians * 1800) / Math.PI) / 10
+        const side = degrees(finder.getAzimuthalAngle())
+        const height = degrees(Math.PI / 2 - finder.getPolarAngle())
+        const orbit = side ? Math.abs(side) + '° ' + (side < 0 ? 'left' : 'right') : '0°'
+        reportAngle(orbit + ' · ' + (height ? height + '° above' : 'Level'))
+      }
       dirty = false
     }
+    if (composing) return
     if (selected >= 0 && groups[selected].visible) {
       const { width, depth } = data.objects[selected]
       marker.scale.set(Math.max(0.23, width * 0.75), Math.max(0.23, depth * 0.75), 1)
@@ -285,7 +316,10 @@ export function mountScene(
     controls.enabled = !frozen
     const p = groups[index].position
     if (e?.type === 'pointerup' && p.distanceTo(original) > 0.001) commit(index, { x: p.x, y: p.y, z: p.z })
-    else p.copy(original)
+    else {
+      p.copy(original)
+      previewDrag()
+    }
     if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id)
     canvas.style.cursor = 'grab'
     update()
@@ -302,7 +336,7 @@ export function mountScene(
     highlight(-1)
     marker.visible = false
     try {
-      capture(output, 1280)
+      capture(output, 1280, true)
     } finally {
       highlight(current)
       resize()
@@ -330,9 +364,18 @@ export function mountScene(
   return {
     reset,
     guide,
+    projection({ width, height }: { width: number; height: number }) {
+      if (renderer.getContext().isContextLost()) throw new Error('Reopen Spatial edit to restore the 3D view.')
+      return frontView() ? photo?.project(locked, width, height) : undefined
+    },
     highlight,
     framing,
     setFraming,
+    nudge(horizontal: number, vertical: number) {
+      if (!composing) return
+      if (horizontal) finder.rotateLeft((-horizontal * Math.PI) / 180)
+      if (vertical) finder.rotateUp((vertical * Math.PI) / 180)
+    },
     useWorkspaceView() {
       const frame = snapshot(controls, 0.5)
       // Use the center crop of the workspace at the picture's aspect ratio.
@@ -352,6 +395,8 @@ export function mountScene(
     },
     setPositions(positions: Placements) {
       release()
+      edited = changes(data, positions).length > 0
+      photo?.place(positions)
       positions.forEach((p, i) => {
         groups[i].visible = p !== null
         if (p) groups[i].position.copy(p)
@@ -376,6 +421,7 @@ export function mountScene(
       cancelAnimationFrame(frame)
       controls.dispose()
       finder.dispose()
+      photo?.dispose()
       sun.shadow.dispose()
       const seen = new Set()
       scene.traverse((node) => {

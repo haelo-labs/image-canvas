@@ -25,6 +25,19 @@ update.fill()
 const edited = await photo(update.canvas)
 let calls = 0
 let failOnce = new URLSearchParams(location.search).has('hold')
+// Keep this fixture offline, including the optional depth weights.
+class DepthWorker {
+  onmessage?: (event: MessageEvent) => void
+  postMessage({ width, height }: ImageData) {
+    const values = Float32Array.from({ length: width * height }, (_, i) => {
+      const x = (i % width) / width, y = Math.floor(i / width) / height
+      return Math.hypot(x * 720 - 300, y * 540 - 300) < 120 ? 1 : y * 0.3
+    })
+    queueMicrotask(() => this.onmessage?.(new MessageEvent('message', { data: { width, height, values } })))
+  }
+  terminate() { this.onmessage = undefined }
+}
+Object.defineProperty(window, 'Worker', { value: DepthWorker })
 window.fetch = async (url, init) => {
   if (url !== '/api/canvas') throw new Error('Unexpected request in UI test')
   if (new Headers(init?.headers).get('X-Canvas-Status')) return Response.json({ configured: true })
@@ -36,7 +49,8 @@ window.fetch = async (url, init) => {
   }
   if (request.task === 'mask') {
     const painted = request.images.length === 2 && request.prompt.includes('Edit only the marked area')
-    if (!painted && (request.images.length !== 3 || !/"action":"(move|remove)"/.test(request.prompt)))
+    const reframe = request.prompt.startsWith('Complete the first photo')
+    if (!painted && (request.images.length !== 3 || (!reframe && !/"action":"(move|remove)"/.test(request.prompt))))
       throw new Error('Missing placement guide')
     const { width, height } = dimensions(bytes(request.images[0].data))
     if (request.images.some(image => {

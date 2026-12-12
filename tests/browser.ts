@@ -279,6 +279,63 @@ async function run() {
       'a camera-only change sends the new viewpoint and renders the whole photo at the document aspect',
     )
     dispose(reframed.doc)
+    const other = { ...source }
+    let runs = 0
+    const depth = async () => {
+      runs++
+      return { width: 32, height: 32, values: Float32Array.from({length: 1024}, (_, i) => Math.floor(i / 32)) }
+    }
+    fixtures.push({ text:JSON.stringify(fixture),assets:[] })
+    const dense = await analyze(other, flat.canvas, job.signal, depth)
+    const again = await analyze(other, flat.canvas, job.signal, depth)
+    check(!!dense.field && again === dense && runs === 1, 'cached scene also reuses local depth')
+    const projection = surface(512, 512)
+    projection.drawImage(flat.canvas, 0, 0)
+    const start = requests.length
+    const origins = dense.objects.map(s => s.origin)
+    const crop = await renderSpatial(other, flat.canvas, dense, origins, projection.canvas, job.signal, frame)
+    check(requests.length === start && same(flatten(crop.doc), flat.canvas),
+      'a completely covered camera projection needs no image generation')
+    dispose(crop.doc)
+    projection.clearRect(0, 0, 90, 512)
+    fixtures.push({ text: '', assets: [await photo(changed.canvas)] })
+    const projectedFill = await renderSpatial(other, flat.canvas, dense, origins, projection.canvas, job.signal, frame)
+    const fillJob = requests.at(-1)!
+    const result = flatten(projectedFill.doc).getContext('2d')!
+    check(requests.length === start + 1 && fillJob.task === 'mask' && fillJob.images.length === 3 &&
+      fillJob.prompt.includes("photographer's right") && fillJob.images[1].mimeType === 'image/png',
+      'one reframe request includes the projection, gap mask and original appearance')
+    check(projectedFill.doc.layers.length === 1 && result.getImageData(20,20,1,1).data[0] === 255 &&
+      result.getImageData(118,151,1,1).data[0] === 0x0c && same(flatten(other),flat.canvas),
+      'a drifting response fills gaps while preserving the registered image and undo source')
+    dispose(projectedFill.doc)
+    const coherent = surface(512, 512)
+    coherent.drawImage(flat.canvas, 0, 0)
+    coherent.fillStyle = '#ff0000'
+    coherent.fillRect(0, 0, 94, 512)
+    coherent.fillRect(110, 150, 8, 8)
+    fixtures.push({ text: '', assets: [await photo(coherent.canvas)] })
+    const repairedView = await renderSpatial(other, flat.canvas, dense, origins, projection.canvas, job.signal, frame)
+    check(same(flatten(repairedView.doc), coherent.canvas),
+      'a registered render keeps small silhouette repairs beyond the holes')
+    dispose(repairedView.doc)
+    projection.drawImage(flat.canvas, 0, 0)
+    fixtures.push({ text: '', assets: [await photo(changed.canvas)] })
+    const movedSubjects = origins.map((p, i) => i ? p : { ...p, x: 0 })
+    const movedView = await renderSpatial(other, flat.canvas, dense, movedSubjects, projection.canvas, job.signal, frame)
+    const movedJob = requests.at(-1)!
+    check(movedJob.task === 'mask' && movedJob.prompt.includes('Move "Walker"') && movedJob.images.length === 3,
+      'visible moves share the camera fill even without gaps')
+    dispose(movedView.doc)
+    projection.clearRect(0, 0, 500, 512)
+    fixtures.push({ text: '', assets: [await photo(changed.canvas)] })
+    const sparse = await renderSpatial(other, flat.canvas, dense, origins, projection.canvas, job.signal, frame)
+    check(requests.at(-1)?.task === 'image' && requests.at(-1)?.images.length === 1,
+      'a nearly empty projection falls back to one full-photo request')
+    dispose(sparse.doc)
+    fixtures.push({ text: JSON.stringify(fixture), assets: [] })
+    const fallback = await analyze({ ...source }, flat.canvas, job.signal, async () => { throw Error('Offline') })
+    check(!fallback.field && fallback.objects.length === scene.objects.length, 'depth download failure keeps spatial editing available')
     landmarkTest()
 
     // Keep an object selected. A camera request must override that selection

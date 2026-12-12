@@ -1,3 +1,4 @@
+import type { Field } from './depth.ts'
 import { clamp } from '../canvas/camera.ts'
 import type { Rect, Size } from '../document/model.ts'
 
@@ -49,6 +50,7 @@ export interface Subject {
   joints?: number[][]
 }
 export interface Reconstruction extends Camera {
+  field?: Field
   original: Framing
   objects: Subject[]
 }
@@ -197,6 +199,10 @@ export function reconstruct(text: string, size: Size): Reconstruction {
     })
   }
   if (!objects.length) throw invalid()
+  return assemble({ aspect, focal, horizon }, objects)
+}
+
+export function assemble({ aspect, focal, horizon }: Camera, objects: Subject[]): Reconstruction {
   // Place a seated figure at the front of overlapping steps rather than
   // inside their volume. Scaling along the viewing ray keeps its photo box.
   for (const person of objects.filter((s) => s.kind === 'seated')) {
