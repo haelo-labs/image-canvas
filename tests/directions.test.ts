@@ -65,6 +65,8 @@ test('camera translation and a foreground move preserve the covered stairs as th
   const directions = parseDirections(JSON.stringify({ camera, edits: [remove, walk] }), model, edits, true)
   const prompt = reframePrompt(model, positions, shot, directions)
   assert.match(prompt, /directly in front of "Stone steps"/)
+  assert.ok(prompt.includes('camera moved ' + (x < 0 ? 'left' : 'right')))
+  assert.match(prompt, /background perspective.*parallax/)
   assert.ok(prompt.includes(camera))
   assert.ok(prompt.includes('Move ' + walk.subject))
   assert.ok(prompt.includes(walk.destination))

@@ -3,16 +3,30 @@ import { paintable, type ImageDocument, type Layer, type Rect } from './model.ts
 // RGB above and below the subject. Keep the original reading across moves,
 // so a round trip restores the source rather than accumulating color casts.
 type Ambient = [number, number, number, number, number, number]
-export type Lighting = { reference: Ambient; current: Ambient }
+// A small layer-local RGBA correction keeps full-resolution textures intact.
+// The optional field is raw base64, never document markup or a remote URL.
+export const lightSide = 64
+export type Lighting =
+  | { reference: Ambient; current: Ambient; field?: string }
+  | { reference?: never; current?: never; field: string }
 
 export function readLighting(value: unknown): Lighting | undefined {
   if (value === undefined) return
-  const { reference, current } = (value ?? {}) as Lighting
-  for (const rgb of [reference, current]) {
-    if (!Array.isArray(rgb) || rgb.length !== 6 || !rgb.every((n) => Number.isInteger(n) && n >= 0 && n <= 255))
-      throw new Error('Invalid layer lighting.')
+  const { reference, current, field } = (value ?? {}) as Lighting
+  const invalid = new Error('Invalid layer lighting.')
+  if (field !== undefined) {
+    if (
+      typeof field !== 'string' ||
+      field.length !== 4 * Math.ceil((lightSide ** 2 * 4) / 3) ||
+      !/^[A-Za-z0-9+/]+==$/.test(field)
+    )
+      throw invalid
+    if (current === undefined && reference === undefined) return { field }
   }
-  return { reference, current }
+  const valid = (rgb: unknown): rgb is Ambient =>
+    Array.isArray(rgb) && rgb.length === 6 && rgb.every((n) => Number.isInteger(n) && n >= 0 && n <= 255)
+  if (!valid(reference) || !valid(current)) throw invalid
+  return { reference, current, field }
 }
 
 const cache = new WeakMap<ImageBitmap, { light: Lighting; canvas: HTMLCanvasElement }>()
@@ -30,16 +44,28 @@ export function artwork(layer: Layer): ImageBitmap | HTMLCanvasElement {
   const ctx = canvas.getContext('2d')
   if (!ctx) return image
   ctx.drawImage(image, 0, 0)
-  const tint = ctx.createLinearGradient(0, 0, 0, canvas.height)
-  for (const start of [0, 3]) {
-    const delta = [0, 1, 2].map((i) => light.current[start + i] - light.reference[start + i])
-    const strength = Math.max(...delta.map(Math.abs))
-    const rgb = delta.map((d) => Math.round(127.5 + (127.5 * d) / (strength || 1)))
-    tint.addColorStop(start / 3, `rgba(${rgb.join(',')},${Math.min(0.18, strength / 800)})`)
-  }
   ctx.globalCompositeOperation = 'source-atop'
-  ctx.fillStyle = tint
-  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  if (light.current) {
+    const tint = ctx.createLinearGradient(0, 0, 0, canvas.height)
+    for (const start of [0, 3]) {
+      const delta = [0, 1, 2].map((i) => light.current[start + i] - light.reference[start + i])
+      const strength = Math.max(...delta.map(Math.abs))
+      const rgb = delta.map((d) => Math.round(127.5 + (127.5 * d) / (strength || 1)))
+      tint.addColorStop(start / 3, `rgba(${rgb.join(',')},${Math.min(0.18, strength / 800)})`)
+    }
+    ctx.fillStyle = tint
+    ctx.fillRect(0, 0, canvas.width, canvas.height)
+  }
+  if (light.field) {
+    const map = document.createElement('canvas')
+    map.width = map.height = lightSide
+    const field = map.getContext('2d')!
+    const pixels = field.createImageData(lightSide, lightSide)
+    const data = atob(light.field)
+    for (let i = 0; i < data.length; i++) pixels.data[i] = data.charCodeAt(i)
+    field.putImageData(pixels, 0, 0)
+    ctx.drawImage(map, 0, 0, canvas.width, canvas.height)
+  }
   cache.set(image, { light, canvas })
   return canvas
 }

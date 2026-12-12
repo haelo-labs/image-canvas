@@ -1,6 +1,6 @@
 import { artwork } from './lighting.ts'
 import { paint } from './shadow.ts'
-import { paintable, type ImageDocument, type Layer, type Rect } from './model.ts'
+import { paintable, type ImageDocument, type Layer, type Rect, type Size } from './model.ts'
 
 export function surface(width: number, height: number) {
   const canvas = document.createElement('canvas')
@@ -9,6 +9,22 @@ export function surface(width: number, height: number) {
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('Unable to allocate the canvas.')
   return ctx
+}
+
+// Use the same coverage for the progress overlay and the model. A higher
+// layer removes only the part of a lower layer that it actually covers.
+export function layerMask(doc: ImageDocument, ids: string[], size?: Size) {
+  const scale = Math.min(1, 1536 / Math.max(doc.width, doc.height))
+  const ctx = surface(size?.width ?? Math.max(1, Math.round(doc.width * scale)),
+    size?.height ?? Math.max(1, Math.round(doc.height * scale)))
+  ctx.scale(ctx.canvas.width / doc.width, ctx.canvas.height / doc.height)
+  for (const layer of doc.layers) {
+    if (!paintable(layer)) continue
+    ctx.globalCompositeOperation = ids.includes(layer.id) ? 'source-over' : 'destination-out'
+    ctx.globalAlpha = layer.opacity
+    ctx.drawImage(layer.image, layer.x, layer.y, layer.width, layer.height)
+  }
+  return ctx.canvas
 }
 
 /** Composite once in document pixels, then scale the result as one image. */

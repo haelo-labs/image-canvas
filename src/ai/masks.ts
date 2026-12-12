@@ -12,6 +12,14 @@ export function maskSize({ width, height }: Size) {
   return width >= height ? { width: long, height: short } : { width: short, height: long }
 }
 
+// Align the request to model tiles and protect any padding in the mask.
+export function maskFrame(size: Size) {
+  const align = (n: number) => Math.max(512, Math.ceil(n / 32) * 32)
+  const width = align(size.width), height = align(size.height)
+  const x = Math.floor((width - size.width) / 2), y = Math.floor((height - size.height) / 2)
+  return { width, height, size, x, y }
+}
+
 export function binary(data: Uint8ClampedArray) {
   let any = false
   for (let i = 0; i < data.length; i += 4) {

@@ -7,7 +7,6 @@ import { sceneSchema } from '../src/spatial/model.ts'
 import { depthPrompt } from '../src/spatial/depth.ts'
 import {
   imageModel,
-  reframeModel,
   planner,
   planSchema,
   spatialPlanSchema,
@@ -39,12 +38,14 @@ function validImage(image: Photo) {
   )
 }
 
-// Pro supports up to 21:9. Use the native wide image model for panoramic
-// ratios and the native mask model for locked-camera edits.
-export function modelFor({ task, ratio }: RequestData) {
-  if (task === 'scene' || task === 'plan' || task === 'spatialPlan') return planner
-  if (task === 'reframe' && (!ratio || !['1:4', '4:1', '1:8', '8:1'].includes(ratio))) return reframeModel
-  return imageModel
+function schemaFor(task: RequestData['task']) {
+  if (task === 'plan') return planSchema
+  if (task === 'scene') return sceneSchema
+  if (task === 'spatialPlan') return spatialPlanSchema
+}
+
+export function modelFor({ task }: RequestData) {
+  return schemaFor(task) ? planner : imageModel
 }
 
 // Build a fresh request. The client cannot supply a model, endpoint, remote URI, tool or arbitrary configuration.
@@ -77,35 +78,29 @@ export function payload(input: RequestData) {
     ...(mask && i < 2 && { imageMetadata: { referenceType: i ? 'MASK' : 'BASE_IMAGE' } }),
   }))
   if (!upscale) parts.push({ text: prompt })
-  const generationConfig =
-    task === 'plan' || task === 'scene' || task === 'spatialPlan'
-      ? {
-          thinkingConfig: { thinkingLevel: task === 'scene' ? 'MEDIUM' : 'LOW' },
-          responseMimeType: 'application/json',
-          responseJsonSchema: task === 'scene' ? sceneSchema : task === 'spatialPlan' ? spatialPlanSchema : planSchema,
-        }
-      : {
-          responseModalities: upscale ? ['IMAGE'] : ['TEXT', 'IMAGE'],
-          ...(!upscale && modelFor(input) !== reframeModel && {
-            thinkingConfig: {
-              thinkingLevel:
-                task === 'layers' || task === 'svg' || task === 'reframe' || (mask && images.length === 3)
-                  ? 'HIGH'
-                  : 'MEDIUM',
-              includeThoughts: false,
-            },
-          }),
-          imageConfig: {
-            ...(!mask && { imageSize: size }),
-            ...(ratio && { aspectRatio: ratio }),
-            ...(upscale && { task: 'UPSCALE' }),
-            ...(task === 'svg' && { task: 'SVG_LAYERING' }),
-            ...(task === 'transparent' && { background: 'TRANSPARENT' }),
-            // Developer API uses the default encoder (JPEG or PNG for opaque
-            // plates, PNG for transparency). Cloud's imageOutputOptions isn't
-            // a field of the Developer API ImageConfig.
-          },
-        }
+  const schema = schemaFor(task)
+  const generationConfig = schema
+    ? {
+        thinkingConfig: { thinkingLevel: task === 'scene' ? 'MEDIUM' : 'LOW' },
+        responseMimeType: 'application/json',
+        responseJsonSchema: schema,
+      }
+    : {
+        responseModalities: upscale ? ['IMAGE'] : ['TEXT', 'IMAGE'],
+        ...(!upscale && {
+          thinkingConfig: { thinkingLevel: 'HIGH', includeThoughts: false },
+        }),
+        imageConfig: {
+          ...(!mask && { imageSize: size }),
+          ...(ratio && { aspectRatio: ratio }),
+          ...(upscale && { task: 'UPSCALE' }),
+          ...(task === 'svg' && { task: 'SVG_LAYERING' }),
+          ...(task === 'transparent' && { background: 'TRANSPARENT' }),
+          // Developer API uses the default encoder (JPEG or PNG for opaque
+          // plates, PNG for transparency). Cloud's imageOutputOptions isn't
+          // a field of the Developer API ImageConfig.
+        },
+      }
   return { contents: [{ role: 'user', parts }], generationConfig }
 }
 
@@ -144,7 +139,7 @@ export function normalize(data: Reply, task: RequestData['task']): Result {
     throw new Failure(422, 'No editable SVG was returned. Try a simpler layout with live text.')
   if (task === 'layers' && assets.length < 2)
     throw new Failure(422, 'Separate background and foreground images were missing. Try naming the objects.')
-  const structured = task === 'plan' || task === 'scene' || task === 'spatialPlan'
+  const structured = schemaFor(task)
   if (structured ? !text.trim() || assets.length > 0 : task === 'layers' ? assets.length > 48 : assets.length !== 1)
     throw new Failure(502, 'Unexpected number of outputs. Try a single composition.')
   return { assets, text: text.slice(0, task === 'scene' ? 64000 : 16000) }

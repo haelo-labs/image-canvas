@@ -1,7 +1,7 @@
 import { meaningful } from '../src/document/lighting.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { apiFailure, layerResponse, localOrigin, normalize, payload, readReply, rejectedInput } from '../server/gemini.ts'
+import { apiFailure, layerResponse, localOrigin, modelFor, normalize, payload, readReply, rejectedInput } from '../server/gemini.ts'
 import { imageModel, planner, parsePlan, type Photo, type RequestData } from '../src/ai/protocol.ts'
 import { needsStep } from '../src/ai/client.ts'
 import { binary, maskSize } from '../src/ai/masks.ts'
@@ -60,6 +60,21 @@ test('fixed model IDs and constrained request builder keep arbitrary fields out'
   assert.equal(payload({ ...base, task: 'plan' }).generationConfig.responseMimeType, 'application/json')
 })
 
+test('generation, layer edits and guided or masked renders all use Nano Banana 3 High', () => {
+  for (const task of ['image', 'transparent', 'layers', 'svg', 'mask'] as const) {
+    for (const count of task === 'mask' ? [2, 3, 5] : [1]) {
+      const input = { ...base, task, images: Array(count).fill(image) }
+      assert.equal(modelFor(input), imageModel)
+      assert.deepEqual(payload(input).generationConfig.thinkingConfig, { thinkingLevel: 'HIGH', includeThoughts: false })
+    }
+  }
+  for (const task of ['plan', 'spatialPlan'] as const) {
+    const input = { ...base, task, images: [image, image, image] }
+    assert.equal(modelFor(input), planner)
+    assert.equal(payload(input).generationConfig.thinkingConfig?.thinkingLevel, 'LOW')
+  }
+})
+
 test('raster decomposition keeps the background opaque, cutout and SVG are separate tasks', () => {
   const config = (task: RequestData['task']) => {
     const value = payload({ ...base, task }).generationConfig
@@ -110,6 +125,8 @@ test('binary white is editable, black protected, empty masks and extreme ratios 
 
 test('UPSCALE is prompt-free, with a preflight for small 8K inputs', () => {
   const input = { ...base, task: 'upscale', prompt: '', size: '8K' } as const
+  assert.equal(modelFor(input), imageModel)
+  assert.equal(payload(input).generationConfig.thinkingConfig, undefined)
   assert.throws(() => payload({ ...input, prompt: 'redraw' }))
   assert.throws(() => payload({ ...input, ratio: '1:1' }))
   const body = payload(input)
@@ -291,6 +308,7 @@ test('archives charge pixel limits to native bitmaps while guarding placements',
   assert.throws(() => read([{ ...item, sourceWidth: 99999 }]))
   assert.throws(() => read([{ ...item, shadow: { strength: 3 } }]))
   assert.throws(() => read([{ ...item, light: { current: [256] } }]), /lighting/)
+  assert.throws(() => read([{ ...item, light: { field: 'invalid' } }]), /lighting/)
   const stack = Array.from({ length: 4 }, (_, i) => ({ ...item, id: String(i), width: 5000, height: 5000 }))
   assert.equal(read(stack).layers.length, 4)
   assert.throws(() => read(stack.map(l => ({ ...l, sourceWidth: 4000, sourceHeight: 4000 }))), /48 megapixels/)

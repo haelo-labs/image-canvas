@@ -16,7 +16,8 @@ export function readArchive(bytes: Uint8Array) {
       if (entry.name.startsWith('__MACOSX/') || !/(^|\/)manifest\.json$|\.(png|webp|svg)$/i.test(entry.name)) return false
       total += entry.originalSize
       if (names.size > 2 * MAX_LAYERS || names.has(entry.name) || total > 128 * MB ||
-        (entry.name.endsWith('.json') && entry.originalSize > 128 * 1024)) {
+        // Up to 48 layer-local lighting fields, each about 22 KiB encoded.
+        (entry.name.endsWith('.json') && entry.originalSize > 2 * MB)) {
         throw new Error('The archive is too large or contains duplicate entries.')
       }
       names.add(entry.name)

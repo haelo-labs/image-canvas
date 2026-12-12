@@ -131,14 +131,31 @@ export function reframePrompt(
   const focus = frontLandmark(model, positions, frame, shot)
   const angle = Math.round(Math.abs(shot.azimuth))
   const side = shot.azimuth < 0 ? 'left' : 'right'
+  // Panning the camera and its target together leaves the orbit angle at
+  // zero. The physical change of viewpoint still needs background parallax.
+  const dx = frame.eye.x - model.original.eye.x
+  const dy = frame.eye.y - model.original.eye.y
+  const shift = Math.hypot(dx, dy) > 0.01
+  const offset = Math.abs(dx) >= Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : dy > 0 ? 'higher' : 'lower'
+  const tilt = Math.round(Math.abs(shot.elevation))
   const viewpoint =
-    angle >= 175 ? ' from behind' : angle ? ' from ' + angle + " degrees to the photographer's " + side : ''
+    angle >= 175
+      ? ' from behind'
+      : angle
+        ? ' from ' + angle + " degrees to the photographer's " + side
+        : shift
+          ? ' with the camera moved ' + offset
+          : ''
   return (
-    'Reframe the photo in image 1' +
+    'Retake the photo in image 1' +
     viewpoint +
-    (focus ? ' with the camera directly in front of ' + JSON.stringify(focus.name) : '') +
+    (focus ? ' directly in front of ' + JSON.stringify(focus.name) : '') +
     '. ' +
-    (directions ? directions.camera + '. Rebuild the entire scene from this viewpoint. ' : '') +
+    (tilt ? 'Aim the lens ' + tilt + ' degrees ' + (shot.elevation > 0 ? 'down' : 'up') + '. ' : '') +
+    (directions ? directions.camera + '. ' : '') +
+    (directions && shift
+      ? 'Rebuild the background perspective from this camera. Show the parallax between near and distant objects. '
+      : '') +
     'Match the camera angle and crop in image 2, including the background. Use the gray scene for layout only. Keep the style and identities from image 1.' +
     describeEdits(model, changes(model, positions), frameBox, (m) => shot.bounds(m.object, m.position), directions)
   )

@@ -44,10 +44,12 @@ type Gesture = {
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
 const middle = (a: Point, b: Point) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
 
+export type SettlePlacement = (current: ImageDocument, changes: Map<string, ImageDocument>, bounds: Renderer['bounds']) => void
+
 export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: ImageDocument,
   onChange: (doc: ImageDocument, previous: ImageDocument, moved?: string) => void, onInfo: (info: ViewInfo) => void,
   showPicker: (picker: Picker | null) => void = () => {},
-  settle?: (current: ImageDocument, changes: Map<string, ImageDocument>, bounds: Renderer['bounds']) => void) {
+  settle?: SettlePlacement) {
   // Coalesce all releases until selection leaves the layer or the stack closes.
   const placements = new Map<string, ImageDocument>()
   let wasExpanded = false

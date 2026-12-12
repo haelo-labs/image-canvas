@@ -13,7 +13,7 @@ import {
   shotProjection,
 } from '../src/spatial/model.ts'
 import { cameraIntent } from '../src/ai/intent.ts'
-import { parsePlan } from '../src/ai/protocol.ts'
+import { parsePlan, ratios } from '../src/ai/protocol.ts'
 import { renderFrame } from '../src/spatial/render.ts'
 import { reframePrompt, spatialPrompt } from '../src/spatial/instructions.ts'
 import { photoCamera } from '../src/spatial/viewport.ts'
@@ -69,7 +69,7 @@ test('scene analysis uses exactly one picture, a fixed schema and a text respons
   assert.throws(() => normalize(reply, 'image'))
 })
 
-test('reframes use the premium model and preserve input order, with native support for wide shots and masks', () => {
+test('typed and spatial reframes use Nano Banana 3 High and preserve reference order at every ratio', () => {
   const image = { mimeType: 'image/png' as const, data: 'AAAA' }
   const guide = { mimeType: 'image/webp' as const, data: 'BBBB' }
   const job = {
@@ -79,13 +79,18 @@ test('reframes use the premium model and preserve input order, with native suppo
     prompt: 'Reframe',
     images: [image, guide],
   }
-  assert.equal(modelFor(job), 'gemini-3-pro-image')
-  assert.equal(modelFor({ ...job, ratio: '8:1' }), 'gemini-nano-banana-3')
-  assert.equal(modelFor({ ...job, task: 'mask' }), 'gemini-nano-banana-3')
-  const result = payload(job)
-  assert.deepEqual(result.contents[0].parts, [{ inlineData: image }, { inlineData: guide }, { text: 'Reframe' }])
-  assert('imageConfig' in result.generationConfig)
-  assert.deepEqual(result.generationConfig.imageConfig, { imageSize: '2K', aspectRatio: '3:4' })
+  for (const ratio of [undefined, ...ratios]) {
+    for (const images of [[image], [image, guide]]) {
+      const request = { ...job, images, ratio }
+      assert.equal(modelFor(request), 'gemini-nano-banana-3')
+      const { contents, generationConfig } = payload(request)
+      assert.deepEqual(contents[0].parts, [...images.map((inlineData) => ({ inlineData })), { text: 'Reframe' }])
+      assert.equal(generationConfig.thinkingConfig?.thinkingLevel, 'HIGH')
+      assert('imageConfig' in generationConfig)
+      assert.equal(generationConfig.imageConfig?.imageSize, '2K')
+      assert.equal(generationConfig.imageConfig?.aspectRatio, ratio)
+    }
+  }
   assert.throws(() => payload({ ...job, images: [] }))
 })
 
@@ -286,7 +291,8 @@ test('panning to face the stairs names the correct landmark and omits unrelated 
   const x = subject.origin.x
   const shot = { ...scene.original, eye: { x, y: 0, z: 0 }, target: { ...scene.original.target, x } }
   const prompt = reframePrompt(scene, origins, shot)
-  assert.match(prompt, /^Reframe the photo in image 1 with the camera directly in front of "Stone steps"\./)
+  assert.ok(prompt.startsWith('Retake the photo in image 1 with the camera moved ' + (x < 0 ? 'left' : 'right')))
+  assert.match(prompt, /directly in front of "Stone steps"\./)
   assert.match(prompt, /crop in image 2/)
   assert.doesNotMatch(prompt, /Walker|Tower|degrees|magnification/)
   const removed = origins.map((p, i) => (i === 3 ? null : p))
@@ -333,6 +339,16 @@ test('camera-only instructions use one short viewpoint description and no object
   assert.match(prompt, /35 degrees to the photographer's right/)
   assert.doesNotMatch(prompt, /Shift|Move "|Remove|magnification|% across/)
   assert.ok(prompt.length < 280)
+})
+
+test('the render prompt distinguishes raising the lens from aiming it down', () => {
+  const y = -scene.original.target.z * Math.tan(Math.PI / 6)
+  const raised = { ...scene.original, eye: { x: 0, y, z: 0 } }
+  assert.match(reframePrompt(scene, origins, raised), /camera moved higher.*Aim the lens 30 degrees down/)
+  const level = { ...raised, target: { ...raised.target, y } }
+  const prompt = reframePrompt(scene, origins, level)
+  assert.match(prompt, /camera moved higher/)
+  assert.doesNotMatch(prompt, /Aim the lens|degrees/)
 })
 
 test('two similar subjects are identified at their original and projected locations', () => {

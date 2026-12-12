@@ -2,7 +2,7 @@ import { generate, photo } from '../ai/client.ts'
 import type { Change } from '../ai/edit.ts'
 import type { Asset, Photo, RequestData } from '../ai/protocol.ts'
 import { matchedRatio } from '../ai/intent.ts'
-import { binary, clip, maskSize } from '../ai/masks.ts'
+import { binary, clip, maskFrame, maskSize } from '../ai/masks.ts'
 import { surface } from '../document/composite.ts'
 import { MAX_LAYERS, MAX_TOTAL_PIXELS } from '../document/manifest.ts'
 import type { ImageDocument, Rect, Size } from '../document/model.ts'
@@ -74,12 +74,8 @@ type Moves = ReturnType<typeof changes>
 // Fit all three inputs into one aligned request frame. Padding is protected
 // by the mask and removed on return, even on a very wide panorama.
 export function renderFrame(doc: Size) {
-  const size = maskSize(doc)
-  const align = (n: number) => Math.max(512, Math.ceil(n / 32) * 32)
-  const width = align(size.width),
-    height = align(size.height)
-  const x = Math.floor((width - size.width) / 2),
-    y = Math.floor((height - size.height) / 2)
+  const frame = maskFrame(maskSize(doc))
+  const { size, width, height, x, y } = frame
   function box(r: Rect) {
     return frameBox({
       x: (x + r.x * size.width) / width,
@@ -88,7 +84,7 @@ export function renderFrame(doc: Size) {
       height: (r.height * size.height) / height,
     })
   }
-  return { width, height, size, x, y, box }
+  return { ...frame, box }
 }
 
 export function region(size: Size, moves: Moves) {

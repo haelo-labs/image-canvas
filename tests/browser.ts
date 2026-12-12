@@ -1,10 +1,11 @@
 // Dev-server-only harness. The fixture transport is confined to this test page.
-import { bytes, dimensions } from '../src/document/raster.ts'
-import { layerMask, promptAspect } from '../src/ui/RenderStage.tsx'
+import { bytes, decode, dimensions } from '../src/document/raster.ts'
+import { promptAspect } from '../src/ui/RenderStage.tsx'
 import { finishLighting, matchLighting, artwork } from '../src/document/lighting.ts'
 import { makeEdit, type Job } from '../src/ai/edit.ts'
+import { relight } from '../src/ai/relight.ts'
 import { generate, photo } from '../src/ai/client.ts'
-import { flatten, surface } from '../src/document/composite.ts'
+import { flatten, layerMask, surface } from '../src/document/composite.ts'
 import { archive, svgExport } from '../src/document/export.ts'
 import { dispose, importFile } from '../src/document/import.ts'
 import { createRenderer, prepare } from '../src/canvas/renderer.ts'
@@ -515,7 +516,7 @@ async function run() {
     const relit = finishLighting(relocated, new Map([[originalLayer.id, litScene]]), l => l)
     check(relit.layers[1].shadow?.automatic && relit.layers[1].light && relit.layers[1].image === originalLayer.image &&
       !same(flatten(relit), flatten(matched)) && requests.length === beforeLocal,
-      'deselection creates an automatic shadow and lighting adjustment with no network request')
+      'offline placement creates an automatic shadow and lighting adjustment with no network request')
     const moving = createRenderer(document.createElement('div'), relit, prepare(relit))
     const dragged = setLayerPosition(relit, originalLayer.id, { x: 35, y: 62, width: 168 })
     check(moving.apply(dragged) && same(moving.composite, flatten(dragged)) &&
@@ -565,6 +566,43 @@ async function run() {
       visible.layers[2].shadow?.automatic && visible.layers[1] === raised.layers[1],
       'collapsing after a reorder samples the final surfaces and preserves the other layers',
     )
+    const beforeLighting = requests.length
+    await relight(hidden, [originalLayer.id], job.signal)
+    await relight(visible, [originalLayer.id], AbortSignal.abort()).catch(() => {})
+    check(requests.length === beforeLighting, 'fully hidden and cancelled placements never submit a lighting request')
+    const blocker = { ...fill, id: 'blocker', x: 360, y: 120, width: 40, height: 190 }
+    const batch = { ...relit, layers: [...relit.layers, blocker, { ...fill, x: 28 }] }
+    const response = surface(512, 512)
+    response.fillStyle = '#aa5055'
+    response.fillRect(0, 0, 512, 512)
+    fixtures.push({ text: '', assets: [await photo(response.canvas)] })
+    const lit = await relight(batch, [originalLayer.id, fill.id], job.signal)
+    const lighting = requests.at(-1)!
+    check(requests.length === beforeLighting + 1 && lighting.task === 'mask' && lighting.images.length === 2 &&
+      lighting.images[1].mimeType === 'image/png' && lighting.prompt.includes('complete final composition'),
+      'multiple layer placements share one masked full-picture request')
+    const [preview, coverage] = await Promise.all(lighting.images.map(async a => {
+      const bitmap = await decode(new Blob([bytes(a.data)], { type: a.mimeType }))
+      const ctx = surface(512, 512)
+      ctx.drawImage(bitmap, 0, 0)
+      bitmap.close()
+      return (x: number, y: number) => ctx.getImageData(x, y, 1, 1).data[0]
+    }))
+    check(preview(20, 400) < 70 && preview(480, 400) > 225 && preview(380, 240) > 235 &&
+      coverage(380, 240) === 0 && coverage(330, 240) === 255 && coverage(60, 60) === 255 &&
+      coverage(305, 125) === 0 && coverage(120, 151) === 0,
+      'lighting sees both sides of the backdrop and masks only final visible placements, preserving cutout holes')
+    const [prior, after] = [batch, lit].map(doc => pixels(flatten({ ...doc, layers: [doc.layers[1]] })))
+    check(lit.layers[0] === batch.layers[0] && lit.layers[2] === blocker &&
+      lit.layers[1].image === originalLayer.image && lit.layers[1].light?.field && lit.layers[3].light?.field &&
+      lit.layers[1].shadow === relit.layers[1].shadow && lit.layers[1].x === 300 && lit.layers[1].width === 130 &&
+      after.every((v, i) => i % 4 !== 3 || v === prior[i]) &&
+      after[4 * (240 * 512 + 330)] > prior[4 * (240 * 512 + 330)] + 10 &&
+      after[4 * (240 * 512 + 380)] === prior[4 * (240 * 512 + 380)],
+      'model lighting changes visible tones while protecting placement, source pixels, alpha, shadows and occluders')
+    const saved = await importFile(new File([await archive(lit)], 'lighting.zip'))
+    check(same(flatten(lit), flatten(saved)), 'ZIP restores the model lighting exactly once')
+    dispose(saved)
     fill.image.close()
     const mask = layerMask(litScene, [backdrop.id]).getContext('2d')!
     check(mask.getImageData(120, 151, 1, 1).data[3] === 0 && mask.getImageData(92, 123, 1, 1).data[3] === 255 &&

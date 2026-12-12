@@ -56,6 +56,7 @@ export async function archive(doc: ImageDocument) {
   parseManifest(manifest)
   files['manifest.json'] = strToU8(manifest)
   const data = zipSync(files, { level: 0 })
+  if (data.length > 100 * 1024 * 1024) throw new Error('This archive would exceed 100 MB. Export individual layers.')
   return new Blob([data as Uint8Array<ArrayBuffer>], { type: 'application/zip' })
 }
 

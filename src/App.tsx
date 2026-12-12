@@ -1,11 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type DragEvent } from 'react'
 import { Box, Brush, Eye, FilePlus2, Layers, LoaderCircle, Scan, X, Undo2, Redo2, Check } from 'lucide-react'
 import { dispose, importFile, type ImportedDocument } from './document/import.ts'
 import type { ImageDocument } from './document/model.ts'
 import { createRenderer, prepare } from './canvas/renderer.ts'
-import { bindCanvas, type Picker, type ViewInfo } from './canvas/interactions.ts'
+import { bindCanvas, type Picker, type SettlePlacement, type ViewInfo } from './canvas/interactions.ts'
 import { DropSymbol } from './ui/DropSymbol.tsx'
 import { configured, upscale } from './ai/client.ts'
+import { relight } from './ai/relight.ts'
 import { discard, makeEdit, type Change, type Options } from './ai/edit.ts'
 import { remove } from './ai/intent.ts'
 import { flatten, surface } from './document/composite.ts'
@@ -158,6 +159,32 @@ export default function App() {
     }
   }, [])
 
+  // The key check can finish after the canvas has mounted. Read current
+  // availability without rebuilding the renderer or clearing its history.
+  const settlePlacement = useEffectEvent<SettlePlacement>((current, placements, bounds) => {
+    if (active.current || pendingResult.current) return
+    const ids = [...placements.keys()]
+    void run(async (signal, status) => {
+      status('Matching light and shadows…')
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+      signal.throwIfAborted()
+      const local = finishLighting(current, placements, bounds)
+      if (ready) {
+        try {
+          return { doc: await relight(local, ids, signal), label: '' }
+        } catch {
+          signal.throwIfAborted()
+          return { doc: local, label: 'AI lighting unavailable. Applied local lighting.' }
+        }
+      }
+      const sweep = hostRef.current?.parentElement?.querySelector('.relighting .render-ink')?.getAnimations()
+        .find(animation => animation instanceof CSSAnimation && animation.animationName === 'light-pass')
+      if (sweep) await sweep.finished.catch(() => {})
+      signal.throwIfAborted()
+      return { doc: local, label: '' }
+    }, current, { layers: ids, placement: true })
+  })
+
   useLayoutEffect(() => {
     if (!session) return
     const host = hostRef.current!
@@ -176,22 +203,7 @@ export default function App() {
       },
       setInfo,
       setPicker,
-      (current, placements, bounds) => {
-        if (active.current || pendingResult.current) return
-        const ids = [...placements.keys()]
-        void run(async (signal, status) => {
-          status('Matching light and shadows…')
-          await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
-          signal.throwIfAborted()
-          const next = finishLighting(current, placements, bounds)
-          // Complete the short light sweep before revealing the new composite.
-          const sweep = host.parentElement?.querySelector('.relighting .render-ink')?.getAnimations()
-            .find(animation => animation instanceof CSSAnimation && animation.animationName === 'light-pass')
-          if (sweep) await sweep.finished.catch(() => {})
-          signal.throwIfAborted()
-          return { doc: next, label: '' }
-        }, current, { layers: ids, placement: true })
-      },
+      settlePlacement,
     )
     if (session.reveal) editor.toggle()
     controller.current = editor

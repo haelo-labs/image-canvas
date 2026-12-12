@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { surface } from '../document/composite.ts'
+import { layerMask } from '../document/composite.ts'
 import { paintable, type ImageDocument, type Rect } from '../document/model.ts'
 import { paint } from '../document/shadow.ts'
 import './render.css'
@@ -24,21 +24,6 @@ export function promptAspect(prompt: string) {
     : /\b(landscape|horizontal|wide)\b/i.test(prompt)
       ? 4 / 3
       : 1
-}
-
-// Occluders above the target punch holes through the effect just as they
-// do in the composition. Limit the temporary alpha map to display resolution.
-export function layerMask(doc: ImageDocument, ids: string[]) {
-  const scale = Math.min(1, 1536 / Math.max(doc.width, doc.height))
-  const ctx = surface(Math.max(1, Math.round(doc.width * scale)), Math.max(1, Math.round(doc.height * scale)))
-  ctx.scale(ctx.canvas.width / doc.width, ctx.canvas.height / doc.height)
-  for (const layer of doc.layers) {
-    if (!paintable(layer)) continue
-    ctx.globalCompositeOperation = ids.includes(layer.id) ? 'source-over' : 'destination-out'
-    ctx.globalAlpha = layer.opacity
-    ctx.drawImage(layer.image, layer.x, layer.y, layer.width, layer.height)
-  }
-  return ctx.canvas
 }
 
 type Props = {

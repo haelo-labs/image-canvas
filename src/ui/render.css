@@ -46,7 +46,7 @@
   .render-caption { gap:8px }
 }
 .relighting .render-ink { animation:light-pass .64s ease-in-out both }
-@keyframes light-pass { from {opacity:0} 35% {opacity:.94} to {opacity:0} }
+@keyframes light-pass { from {opacity:0} 35% {opacity:.94} to {opacity:.65} }
 
 .layer-render .render-caption::before { background:radial-gradient(ellipse,#0c09229c,transparent 71%) }
 .layer-render .render-ink::before {

@@ -19,7 +19,7 @@ function pending(signal: AbortSignal) {
   )
 }
 
-test('scene starts both medium requests on identical pixels before either responds', async () => {
+test('scene starts Neon Medium and Nano Banana 3 High on identical pixels before either responds', async () => {
   for (const first of ['scene', 'image']) {
     const calls: RequestData[] = []
     const finish = new Map<string, (result: Result) => void>()
@@ -32,7 +32,7 @@ test('scene starts both medium requests on identical pixels before either respon
     assert.equal(calls[0].images, calls[1].images)
     assert.deepEqual(
       calls.map((c) => payload(c).generationConfig.thinkingConfig?.thinkingLevel),
-      ['MEDIUM', 'MEDIUM'],
+      ['MEDIUM', 'HIGH'],
     )
     const config = payload(calls[1]).generationConfig
     assert('imageConfig' in config)
