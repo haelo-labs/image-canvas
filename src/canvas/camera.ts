@@ -18,7 +18,8 @@ export function zoomAt(camera: Camera, factor: number, point: Point, viewport: S
 
 export function changeOpening(camera: Camera, delta: number, width: number) {
   camera.open = clamp(camera.open + delta / clamp(width * 0.38, 200, 580), 0, 1)
-  if (camera.open === 0) camera.travel = 0
+  // Reversing a series of fractional trackpad deltas can leave a tiny residue.
+  if (camera.open < 1e-6) camera.open = camera.travel = 0
 }
 
 // A plane homography maps document coordinates into viewport pixels.

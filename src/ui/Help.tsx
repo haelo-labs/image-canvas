@@ -15,16 +15,17 @@ export function Help() {
         <h2 id="help-title">Canvas controls</h2>
         <p>Open a layered ZIP or try the sample to explore depth. PNG, JPEG and WebP files open as a single layer.</p>
         <dl>
-          <div><dt>Open or collapse</dt><dd>Drag left or right</dd></div>
-          <div><dt>Explore depth</dt><dd>Scroll in the open stack</dd></div>
-          <div><dt>Select a layer</dt><dd>Click its visible pixels</dd></div>
-          <div><dt>Bring forward</dt><dd>Drag selection down-left</dd></div>
-          <div><dt>Send backward</dt><dd>Drag selection up-right</dd></div>
-          <div><dt>Zoom</dt><dd>Pinch or Alt + scroll</dd></div>
-          <div><dt>Pan</dt><dd>Space + drag</dd></div>
-          <div><dt>Fit view</dt><dd>0</dd></div>
+          <div><dt>Pan</dt><dd>Drag or scroll with two fingers</dd></div>
+          <div><dt>Zoom</dt><dd>Pinch or Ctrl / ⌘ + wheel</dd></div>
+          <div><dt>Fit view</dt><dd>Click the zoom percentage or press 0</dd></div>
+          <div><dt>Select</dt><dd>Click an object</dd></div>
+          <div><dt>Overlaps</dt><dd>Right-click or Alt / Option + click</dd></div>
+          <div><dt>Layer spacing</dt><dd>Shift + drag left or right, or Shift + scroll</dd></div>
+          <div><dt>Explore depth</dt><dd>Alt / Option + scroll while expanded</dd></div>
+          <div><dt>Reorder</dt><dd>Drag the grip ↙ forward or ↗ back</dd></div>
         </dl>
-        <p>Use ← and → to open or close, ↑ and ↓ to select, and Shift + ↑ or ↓ to reorder. Press Esc to deselect.</p>
+        <p>Click the layers label above the prompt to expand or collapse. Drag the label for precise spacing.</p>
+        <p>Use ← and → for spacing, ↑ and ↓ to select, and Shift + ↑ or ↓ to reorder. Esc cancels a drag or clears selection.</p>
         <p>Edits last until you replace or close the image. Generation is coming soon.</p>
       </div>
     </dialog>

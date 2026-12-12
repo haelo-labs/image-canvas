@@ -1,32 +1,42 @@
 import type { ImageDocument, Point } from '../document/model.ts'
 import { reorder } from '../document/model.ts'
-import { changeOpening, clamp, draggedIndex, initialCamera, zoomAt } from './camera.ts'
+import { changeOpening, clamp, draggedIndex, initialCamera, unproject, zoomAt } from './camera.ts'
 import type { Renderer } from './renderer.ts'
-import type { Move } from './selection.ts'
+import { cycleAt, type Move } from './selection.ts'
 
 export interface ViewInfo {
   zoom: number
   expanded: boolean
+  overlay: boolean
+  hasGrip: boolean
   selection?: string
-  slot?: number
+  slot: number
   count: number
   moving: boolean
 }
+
+export type Picker = Point & { items: { id: string; name: string; position: number }[]; selected: string | null }
+
+type Intent =
+  | { kind: 'pan' }
+  | { kind: 'pick'; ids: string[]; cycle: boolean }
+  | { kind: 'spread'; hint: boolean }
+  | { kind: 'reorder'; from: number; grab: Point }
 
 type Gesture = {
   id: number
   start: Point
   last: Point
   active: boolean
-  mode: 'expand' | 'move' | 'pan' | 'travel'
-  hit: ReturnType<Renderer['hit']>
+  intent: Intent
 }
 
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
 const middle = (a: Point, b: Point) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
 
 export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: ImageDocument,
-  onChange: (doc: ImageDocument) => void, onInfo: (info: ViewInfo) => void) {
+  onChange: (doc: ImageDocument) => void, onInfo: (info: ViewInfo) => void,
+  showPicker: (picker: Picker | null) => void = () => {}) {
   let doc = original
   let camera = initialCamera()
   const count = scene.layers.length
@@ -37,6 +47,7 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
   let move: Move | null = null
   let space = false
   let travelGoal = 0
+  let spreadGoal: number | null = null
   let frame = 0
   let lastTime = 0
   let lastInfo = ''
@@ -46,19 +57,29 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
     frame = 0
     const dt = clamp(now - lastTime, 1, 32)
     lastTime = now
+    if (spreadGoal !== null) {
+      if (reduced.matches || Math.abs(camera.open - spreadGoal) < .001) {
+        camera.open = spreadGoal
+        spreadGoal = null
+        if (!camera.open) camera.travel = travelGoal = 0
+      } else camera.open += (spreadGoal - camera.open) * (1 - Math.exp(-dt / 62))
+    }
     if (reduced.matches || Math.abs(camera.travel - travelGoal) < 0.0005) camera.travel = travelGoal
     else camera.travel += (travelGoal - camera.travel) * (1 - Math.exp(-dt / 68))
-    const animating = scene.draw(camera, selected, move, pointer)
-    if (gesture?.active) host.style.cursor = 'grabbing'
-    const index = scene.layers.findIndex(l => l.id === selected)
+    const animating = scene.draw(camera, selected, move, gesture?.active || space || touches.size > 1 ? null : pointer)
+    if (gesture?.active) host.style.cursor = gesture.intent.kind === 'spread' ? 'ew-resize' : 'grabbing'
+    const layers = scene.layers
+    const index = layers.findIndex(l => l.id === selected)
     const info: ViewInfo = {
       zoom: Math.round(camera.zoom * 100), expanded: camera.open > 0,
-      selection: scene.layers[index]?.name, slot: move ? Math.round(move.slot) : index,
+      overlay: camera.zoom > 1 || Math.abs(camera.y) > 16 || Math.abs(camera.travel) > .5,
+      hasGrip: !scene.grip.hidden,
+      selection: layers[index]?.name, slot: move ? Math.round(move.slot) : index,
       count, moving: !!move,
     }
     const key = JSON.stringify(info)
     if (lastInfo !== key) { onInfo(info); lastInfo = key }
-    if (animating || camera.travel !== travelGoal) invalidate()
+    if (animating || camera.travel !== travelGoal || spreadGoal !== null) invalidate()
   }
   function invalidate() {
     if (!frame) frame = requestAnimationFrame(render)
@@ -68,16 +89,32 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
     move = null
     invalidate()
   }
+  function focus() {
+    host.focus({ preventScroll: true })
+  }
   function fit() {
     cancel()
     camera = { ...initialCamera(), open: camera.open }
     travelGoal = 0
+    focus()
+  }
+  function select(id: string | null) {
+    selected = id
+    showPicker(null)
+    focus()
     invalidate()
   }
   function expand(delta: number) {
     if (count < 2) return
+    spreadGoal = null
     changeOpening(camera, delta, scene.viewport().width)
-    if (camera.open === 0) { selected = null; travelGoal = 0 }
+    if (!camera.open) travelGoal = 0
+    invalidate()
+  }
+  function toggle() {
+    if (count < 2 || gesture) return
+    focus()
+    spreadGoal = (spreadGoal ?? camera.open) > 0 ? 0 : 1
     invalidate()
   }
   function navigate(delta: number) {
@@ -96,19 +133,33 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
     const rect = host.getBoundingClientRect()
     return { x: e.clientX - rect.left, y: e.clientY - rect.top }
   }
-  function down(e: PointerEvent) {
+
+  // Decide once on press. Crossing a layer or pressing a modifier halfway
+  // through a pan must never turn it into a document edit.
+  function intentFor(e: PointerEvent, start: Point, hint: boolean): Intent {
+    if (e.button === 1 || space) return { kind: 'pan' }
+    if (count > 1 && (hint || e.shiftKey)) return { kind: 'spread', hint }
+    if (camera.open && selected && e.target === scene.grip) {
+      const from = scene.layers.findIndex(l => l.id === selected)
+      const grab = unproject(scene.view(camera).plane(from), start)
+      return { kind: 'reorder', from, grab }
+    }
+    return { kind: 'pick', ids: scene.hits(start), cycle: e.altKey }
+  }
+  function down(e: PointerEvent, hint = false) {
     if (e.button !== 0 && e.button !== 1) return
     e.preventDefault()
-    host.focus({ preventScroll: true })
+    focus()
     host.setPointerCapture(e.pointerId)
     pointer = local(e)
     touches.set(e.pointerId, pointer)
     if (touches.size > 1) return cancel()
-    const hit = scene.hit(pointer)
-    const pan = space || e.button === 1 || count === 1
-    const mode = pan ? 'pan' : hit && hit.id === selected && camera.open > 0 ? 'move' : 'expand'
-    if (mode === 'move') travelGoal = camera.travel
-    gesture = { id: e.pointerId, start: pointer, last: pointer, active: false, hit, mode }
+    const intent = intentFor(e, pointer, hint)
+    if (intent.kind === 'reorder' || intent.kind === 'spread') {
+      spreadGoal = null
+      travelGoal = camera.travel
+    }
+    gesture = { id: e.pointerId, start: pointer, last: pointer, active: false, intent }
     invalidate()
   }
   function motion(e: PointerEvent) {
@@ -128,56 +179,95 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
     }
     const g = gesture
     if (!g || g.id !== e.pointerId) return
-    const dx = pointer.x - g.last.x, dy = pointer.y - g.last.y
     if (!g.active) {
-      if (distance(pointer, g.start) < 3) return
-      if (g.mode === 'expand' && camera.open && Math.abs(dy) > 1.35 * Math.abs(dx)) g.mode = 'travel'
+      if (distance(pointer, g.start) < (e.pointerType === 'touch' ? 7 : 4)) return
       g.active = true
     }
+    const dx = pointer.x - g.last.x, dy = pointer.y - g.last.y
     g.last = pointer
-    if (g.mode === 'move' && g.hit) {
-      const from = scene.layers.findIndex(l => l.id === selected)
-      if (from < 0) return
-      const slot = draggedIndex(scene.view(camera), from, g.hit.point, pointer, count)
-      move = { from, slot }
-    } else if (g.mode === 'pan') {
+    const intent = g.intent
+    if (intent.kind === 'reorder') {
+      const view = scene.view(camera)
+      // Tightly spaced planes still require deliberate travel per slot.
+      const speed = Math.min(1, view.spacing / 22)
+      const target = { x: g.start.x + (pointer.x - g.start.x) * speed,
+        y: g.start.y + (pointer.y - g.start.y) * speed }
+      const slot = draggedIndex(view, intent.from, intent.grab, target, count)
+      move = { from: intent.from, slot }
+    } else if (intent.kind === 'spread') {
+      expand(-dx)
+    } else {
       camera.x += dx
       camera.y += dy
-    } else if (g.mode === 'travel') navigate(-dy)
-    else expand(-dx)
+    }
   }
   function up(e: PointerEvent) {
     if (!touches.has(e.pointerId)) return
+    let tapHint = false
     if (gesture?.id === e.pointerId && e.type === 'pointerup') {
       motion(e)
+      const intent = gesture.intent
       if (move) commit(move.from, Math.round(move.slot))
-      else if (!gesture.active) selected = gesture.hit?.id ?? null
+      else if (!gesture.active && intent.kind === 'pick') {
+        selected = intent.cycle ? cycleAt(intent.ids, selected) : intent.ids[0] ?? null
+      } else if (!gesture.active && intent.kind === 'spread') tapHint = intent.hint
     }
     touches.delete(e.pointerId)
     if (e.pointerType === 'touch') pointer = null
     cancel()
+    if (tapHint) toggle()
+  }
+  function context(e: MouseEvent) {
+    if (count < 2) return
+    if (gesture?.active || touches.size > 1) { e.preventDefault(); return }
+    const ids = scene.hits(local(e))
+    if (!ids.length) return
+    e.preventDefault()
+    cancel()
+    const layers = scene.layers
+    const items = ids.map(id => {
+      const index = layers.findIndex(layer => layer.id === id)
+      return { id, name: layers[index].name, position: index + 1 }
+    })
+    showPicker({ x: e.clientX, y: e.clientY, items, selected })
   }
 
   let safariScale = 0
-  let wheelAxis = ''
-  let wheelTime = -Infinity
+  let modifierTime = -Infinity
   function wheel(e: WheelEvent) {
     e.preventDefault()
-    if (gesture || safariScale) return
+    if (touches.size > 1 || safariScale) return
+    const zoomGesture = e.ctrlKey || e.metaKey
+    if (gesture && !zoomGesture) return
+    if (gesture) cancel()
     pointer = local(e)
     const factor = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? host.clientHeight : 1
     const dx = e.deltaX * factor, dy = e.deltaY * factor
-    const zoomGesture = e.ctrlKey || e.metaKey || e.altKey
-    if (e.timeStamp - wheelTime > 130 || zoomGesture || wheelAxis === 'pinch') {
-      wheelAxis = zoomGesture ? 'pinch' : count > 1 && (Math.abs(dx) > Math.abs(dy) || e.shiftKey) ? 'open' : 'vertical'
+    const dominant = Math.abs(dx) > Math.abs(dy) ? dx : dy
+    if (zoomGesture) {
+      modifierTime = e.timeStamp
+      // Pinch deltas are small. Ease larger wheel ticks without a speed jump.
+      const zoomDelta = e.ctrlKey && e.deltaMode === 0
+        ? clamp(dy, -16, 16) * .007 + dy * .002
+        : dy * .0025
+      zoomAt(camera, Math.exp(-zoomDelta), pointer, scene.viewport())
+    } else if (e.shiftKey && count > 1) {
+      modifierTime = e.timeStamp
+      expand(dominant)
+    } else if (e.altKey && camera.open) {
+      modifierTime = e.timeStamp
+      navigate(dominant)
+    } else {
+      // Ignore the short momentum tail after releasing a wheel modifier.
+      if (e.timeStamp - modifierTime < 90) return
+      camera.x -= dx
+      camera.y -= dy
     }
-    wheelTime = e.timeStamp
-    if (wheelAxis === 'open') expand(dx || (e.shiftKey ? dy : 0))
-    else if (!zoomGesture && camera.open > 0) navigate(dy)
-    else zoomAt(camera, Math.exp(-dy * (e.ctrlKey ? 0.009 : 0.0025)), pointer, scene.viewport())
     invalidate()
   }
 
+  // WebKit can deliver trackpad pinch only through gesture events. Standard
+  // wheel and multi-pointer paths above handle the other browsers and touch.
   function safariPinch(event: Event) {
     event.preventDefault()
     const e = event as Event & { scale: number; clientX: number; clientY: number }
@@ -193,22 +283,26 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
 
   function key(e: KeyboardEvent) {
     if (e.ctrlKey || e.metaKey || e.altKey) return
+    if ((gesture || touches.size) && e.key !== 'Escape') return
     const index = scene.layers.findIndex(l => l.id === selected)
+    const gripFocused = e.target === scene.grip && index >= 0
     switch (e.key) {
       case ' ': space = true; break
       case 'Escape':
-        if (gesture || selected) { cancel(); selected = null }
-        else expand(-1000)
+        if (gesture || move) cancel()
+        else if (selected) select(null)
+        else spreadGoal = 0
         break
       case '0': fit(); break
       case 'ArrowLeft': case 'ArrowRight':
-        if (!gesture) expand((e.key === 'ArrowLeft' ? 1 : -1) * (e.shiftKey ? 1000 : 55))
+        if (gripFocused) commit(index, clamp(index + (e.key === 'ArrowLeft' ? -1 : 1), 0, count - 1))
+        else if (e.shiftKey && count > 1) spreadGoal = e.key === 'ArrowLeft' ? 1 : 0
+        else expand(e.key === 'ArrowLeft' ? 55 : -55)
         break
       case 'ArrowUp': case 'ArrowDown': {
-        if (!camera.open || gesture) break
         const dir = e.key === 'ArrowUp' ? 1 : -1
         const next = index < 0 ? count - 1 : clamp(index + dir, 0, count - 1)
-        if (e.shiftKey && index >= 0) commit(index, next)
+        if ((e.shiftKey || gripFocused) && index >= 0) commit(index, next)
         else selected = scene.layers[next].id
         travelGoal = 0
         break
@@ -223,20 +317,28 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
   }
   const controller = new AbortController()
   const options = { signal: controller.signal, passive: false }
-  host.addEventListener('pointerdown', down, options)
+  host.addEventListener('pointerdown', e => down(e), options)
   host.addEventListener('pointermove', motion, options)
   host.addEventListener('pointerleave', () => { pointer = null; invalidate() }, options)
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) host.addEventListener(type, up, options)
+  host.addEventListener('contextmenu', context, options)
   host.addEventListener('wheel', wheel, options)
   for (const type of ['gesturestart', 'gesturechange', 'gestureend']) host.addEventListener(type, safariPinch, options)
   host.addEventListener('keydown', key, options)
-  host.addEventListener('keyup', e => { if (e.key === ' ') space = false }, options)
-  host.addEventListener('blur', () => { space = false; touches.clear(); cancel() }, options)
+  host.addEventListener('keyup', e => { if (e.key === ' ') { space = false; invalidate() } }, options)
+  function resetInput() {
+    space = false
+    safariScale = 0
+    touches.clear()
+    cancel()
+  }
+  host.addEventListener('blur', resetInput, options)
+  host.ownerDocument?.defaultView?.addEventListener('blur', resetInput, options)
   const observer = new ResizeObserver(invalidate)
   observer.observe(host)
-  host.focus({ preventScroll: true })
+  focus()
   invalidate()
-  return { fit, destroy() {
+  return { fit, toggle, select, beginSpread: (e: PointerEvent) => down(e, true), destroy() {
     controller.abort()
     observer.disconnect()
     cancelAnimationFrame(frame)

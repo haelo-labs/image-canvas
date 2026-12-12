@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { changeOpening, cssMatrix, draggedIndex, initialCamera, layout, project, unproject, zoomAt } from '../src/canvas/camera.ts'
-import { pick, previewIndex, type HitPlane } from '../src/canvas/selection.ts'
+import { cycleAt, hitsAt, pick, previewIndex, type HitPlane } from '../src/canvas/selection.ts'
 import type { Point } from '../src/document/model.ts'
 
 const doc = { width: 1920, height: 1200 }
@@ -92,7 +92,7 @@ test('neighbors move only after crossing the half-slot threshold', () => {
 test('transparent pixels and passed planes let clicks through to the next layer', () => {
   const projection = layout(doc, size, initialCamera(), 2).plane(0)
   const plane = (id: string, alpha: number[]) => ({
-    texture: { layer: { id }, x: 30, y: 40, width: 2, height: 1, alpha: Uint8Array.from(alpha) },
+    texture: { layer: { id, opacity: 1 }, x: 30, y: 40, width: 2, height: 1, alpha: Uint8Array.from(alpha) },
     projection, opacity: 1,
   } as HitPlane)
   const front = plane('front', [0, 255]), back = plane('back', [255, 255])
@@ -100,6 +100,29 @@ test('transparent pixels and passed planes let clicks through to the next layer'
   assert.equal(hit(30.5), 'back')
   assert.equal(hit(31.5), 'front')
   assert.equal(hit(32.5), undefined)
+  assert.equal(hit(29.5), undefined)
+  front.texture.layer.opacity = .01
+  assert.equal(hit(31.5), 'back')
+  front.texture.layer.opacity = 1
   front.opacity = 0
   assert.equal(hit(31.5), 'back')
+})
+
+test('flat overlaps follow paint order after edits and skip holes at any zoom', () => {
+  const projection = layout(doc, size, { ...initialCamera(), x: -135, y: 42, zoom: 2.7 }, 3).plane(0)
+  const plane = (id: string, value: number) => ({
+    texture: { layer: { id, opacity: 1 }, x: 101, y: 101, width: 8, height: 8, alpha: new Uint8Array(64).fill(value) },
+    projection, opacity: 1,
+  } as HitPlane)
+  const base = plane('base', 255), layer = plane('layer', 128), hole = plane('hole', 0)
+  const at = project(projection, 101.1, 101.1)
+  const ids = hitsAt([base, layer, hole], at).map(h => h.id)
+  assert.deepEqual(ids, ['layer', 'base'])
+  assert.equal(cycleAt(ids, 'layer'), 'base')
+  assert.equal(cycleAt(ids, 'base'), 'layer')
+  assert.equal(cycleAt(ids, null), 'layer')
+  assert.equal(cycleAt([], 'base'), null)
+  assert.equal(pick([layer, base, hole], at)?.id, 'base')
+  layer.radius = 3
+  assert.equal(pick([base, layer], at)?.id, 'base')
 })

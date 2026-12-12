@@ -17,19 +17,28 @@ Run `npm test` to check archive handling, document edits, perspective, picking, 
 
 ## Try it
 
-Choose **Try sample** to open *Last Light*, a 1920 × 1200 landscape with nine layers. Drag left to separate the planes. Click the red sail, then drag it diagonally up and right from position 8 to 6. Release and drag the empty canvas right. The lake should now cover the lower part of the boat. Reopening the sample restores the original artwork.
+Choose **Try sample** to open *Last Light*, a 1920 × 1200 landscape with nine layers. Click the red sail in the flat image. Drag anywhere on the image to pan, then press **0** to recenter. Drag **Expand 9 layers** to the left until the planes separate. Drag the small diagonal grip on the sail up and right from position 8 to 6. Release and click **Collapse layers**. The lake now covers the hull. Right-click where the hull was to select the sail again, or reopen the sample to restore the original.
+
+## Canvas controls
+
+The same navigation works at every layer spacing. Zoom is relative to the fitted view.
 
 | Action | Mouse or trackpad | Keyboard with canvas focused |
 | --- | --- | --- |
-| Open or collapse | Drag left or right starting on the canvas or an unselected layer. Stop anywhere. Horizontal trackpad scrolling also works. | ← or →, with Shift for full travel |
-| Inspect depth | Scroll vertically while expanded. Reverse direction to return. | |
-| Zoom around a point | Pinch or Alt/Option + wheel. A plain wheel also zooms when flat. | + and − |
-| Pan | Space + drag, middle-button drag, or drag a single-layer image | |
-| Select | Click a visible pixel in the expanded view. Click empty space to deselect. | ↑ or ↓, Esc to deselect |
-| Change stacking order | Drag a selected layer down-left to bring it forward or up-right to send it back. Release to commit. | Shift + ↑ or ↓ |
+| Pan | Drag anywhere on the artwork or background, or scroll in either axis. Space + drag and middle-button drag also pan over the grip. | |
+| Zoom | Pinch or Ctrl / ⌘ + wheel around the pointer | + and − around the view center |
 | Fit and recenter | Click the zoom percentage | 0 |
+| Select | Click the topmost visible pixel in either view. Click empty space to clear. | ↑ or ↓ to step through layers, Esc to clear |
+| Select through overlaps | Right-click for a temporary list at that pixel, or Alt / Option + click repeatedly to cycle | ↑ or ↓ in the list, Enter to choose, Esc to dismiss |
+| Adjust separation | Shift + drag left to expand or right to collapse. Shift + scroll or drag the layers label above the prompt for continuous adjustment. Click the label to toggle. | ← or → for steps, Shift + ← or → for full expansion or collapse |
+| Explore depth | Alt / Option + scroll while expanded. Reverse to return. | 0 also resets depth |
+| Change stacking order | In the expanded view, drag the selected layer’s grip down-left to bring it forward or up-right to send it back. Release to commit, Esc to cancel. | Shift + ↑ or ↓ in either view, or arrow keys on the focused grip |
 
-Touch also supports horizontal drag, vertical travel and two-finger pinch. The zoom percentage is relative to the fitted view. Movement through depth preserves each layer’s original x and y coordinates.
+On touchscreens, tap to select, drag to pan, and use two fingers to pinch and pan together. Drag the layers label for spacing and the selected plane’s grip to reorder.
+
+Ordinary drags and scrolling always navigate, so diagonal trackpad movement cannot accidentally open the stack. A modifier or the existing layers label makes spacing deliberate. Only a grip drag or an explicit keyboard command edits the stack. The drag previews the order until release, and a second touch or loss of focus cancels the preview.
+
+Both views use the original layers’ alpha masks and projected bounds to pick pixels from front to back. Transparent areas let clicks through. Selection follows the layer’s ID when spacing or stacking order changes. Reordering rebuilds the flat composite and leaves each layer’s x and y coordinates intact.
 
 Edits live in memory until you close, replace or reload the document. Source files are never overwritten. The prompt accepts text, but generation and automatic layer extraction are disabled. Files are decoded locally and the prompt is never submitted.
 

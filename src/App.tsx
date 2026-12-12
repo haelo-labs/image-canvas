@@ -1,12 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from 'react'
-import { ArrowLeft, ArrowLeftRight, LoaderCircle, Scan, X } from 'lucide-react'
+import { Layers, LoaderCircle, Scan, X } from 'lucide-react'
 import { dispose, importFile } from './document/import.ts'
 import type { ImageDocument } from './document/model.ts'
 import { createRenderer, prepare } from './canvas/renderer.ts'
-import { bindCanvas, type ViewInfo } from './canvas/interactions.ts'
+import { bindCanvas, type Picker, type ViewInfo } from './canvas/interactions.ts'
 import { DropSymbol } from './ui/DropSymbol.tsx'
 import { Prompt } from './ui/Prompt.tsx'
 import { Help } from './ui/Help.tsx'
+import { LayerPicker } from './ui/LayerPicker.tsx'
 
 import logo from './assets/mark.svg'
 import thumb from './assets/last-light.webp'
@@ -15,14 +16,22 @@ import sampleZip from './assets/last-light.zip?url'
 const accept = '.png,.jpg,.jpeg,.webp,.zip'
 type Session = { document: ImageDocument; assets: ReturnType<typeof prepare> }
 
-function Hint({ info }: { info: ViewInfo }) {
-  if (info.count === 1) return <span>Single layer <b>·</b> Scroll or pinch to zoom</span>
-  if (!info.expanded) return <><ArrowLeft size={16}/> Drag left to explore {info.count} layers</>
-  if (info.selection) return <>
-    <strong>{info.selection}</strong><b>{(info.slot ?? 0) + 1} / {info.count}</b>
-    <span className="tip">{info.moving ? 'Release to place' : 'Drag selection to reorder'}</span>
+function Hint({ info, editor }: { info: ViewInfo; editor: ReturnType<typeof bindCanvas> | null }) {
+  if (info.count === 1) return <span>Single layer <b>·</b> Drag to pan <b>·</b> Pinch to zoom</span>
+  return <>
+    {info.selection && <>
+      <strong>{info.selection}</strong><b>{info.slot + 1} / {info.count}</b><b>·</b>
+    </>}
+    {info.moving ? 'Release to place' :
+      <button className="spread" aria-label={info.expanded ? 'Collapse layers' : 'Expand layers'}
+        title="Click to toggle or drag left or right to adjust separation"
+        onPointerDown={e => editor?.beginSpread(e.nativeEvent)}
+        onClick={e => { if (e.detail === 0) editor?.toggle() }}>
+        <Layers size={15}/>{info.expanded ? 'Collapse layers' : `Expand ${info.count} layers`}
+      </button>}
+    {!info.moving && <span className="tip">{info.hasGrip ? 'Drag the grip to reorder'
+      : info.expanded ? 'Alt + scroll to explore' : 'Shift + drag horizontally'}</span>}
   </>
-  return <><ArrowLeftRight size={16}/> Drag right to collapse <b>·</b> Scroll to explore</>
 }
 
 export default function App() {
@@ -31,6 +40,7 @@ export default function App() {
   const controller = useRef<ReturnType<typeof bindCanvas> | null>(null)
   const [session, setSession] = useState<Session | null>(null)
   const [info, setInfo] = useState<ViewInfo | null>(null)
+  const [picker, setPicker] = useState<Picker | null>(null)
   const [dragging, setDragging] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -43,7 +53,7 @@ export default function App() {
     const renderer = createRenderer(host, session.document, session.assets)
     const editor = bindCanvas(host, renderer, session.document, next => {
       session.document = next
-    }, setInfo)
+    }, setInfo, setPicker)
     controller.current = editor
     return () => {
       editor.destroy()
@@ -72,6 +82,7 @@ export default function App() {
       doc = await importFile(file)
       const assets = prepare(doc)
       setInfo(null)
+      setPicker(null)
       setSession({ document: doc, assets })
     } catch (e) {
       if (doc) dispose(doc)
@@ -98,7 +109,7 @@ export default function App() {
   }
 
   return (
-    <main className={`app${dragging ? ' dragging' : ''}${session ? ' editing' : ''}${info && info.zoom > 100 ? ' zoomed' : ''}`}
+    <main className={`app${dragging ? ' dragging' : ''}${session ? ' editing' : ''}${info?.overlay ? ' zoomed' : ''}`}
       onDragEnter={enter} onDragOver={e => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' }}
       onDragLeave={() => { if ((depth.current = Math.max(0, depth.current - 1)) === 0) setDragging(false) }}
       onDrop={drop}>
@@ -143,9 +154,10 @@ export default function App() {
       {busy && <div className="loading" role="status"><LoaderCircle size={20}/> Opening image…</div>}
       <div className="dock">
         {error ? <div className="error" role="alert">{error}<button className="icon" aria-label="Dismiss error" onClick={() => setError('')}><X size={15}/></button></div>
-        : info && <div className="hint" aria-live="polite"><Hint info={info}/></div>}
+        : info && <div className="hint" aria-live="polite"><Hint info={info} editor={controller.current}/></div>}
         <Prompt open={open}/>
       </div>
+      {picker && <LayerPicker picker={picker} choose={id => controller.current?.select(id)} />}
     </main>
   )
 }
