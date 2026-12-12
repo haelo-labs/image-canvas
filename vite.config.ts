@@ -34,7 +34,9 @@ function localAI(mode: string): Plugin {
 
 export default defineConfig(({ mode }) => ({
   base: './',
-  optimizeDeps: { include: ['three', 'three/addons/controls/OrbitControls.js'] },
+  // Discover the worker dependency before the first Spatial edit. Late
+  // optimization can reload the page while an unsaved photo is open.
+  optimizeDeps: { include: ['three', 'three/addons/controls/OrbitControls.js', 'onnxruntime-web/wasm'] },
   plugins: [react(), localAI(mode), mode === 'portable' && portable],
   build: mode === 'portable' ? {
     outDir: 'offline',
