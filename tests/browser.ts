@@ -10,8 +10,8 @@ import { dispose, importFile } from '../src/document/import.ts'
 import { createRenderer, prepare } from '../src/canvas/renderer.ts'
 import { initialCamera } from '../src/canvas/camera.ts'
 import { analyze, renderSpatial, retainedBackground } from '../src/spatial/render.ts'
-import { reconstruct, shotProjection } from '../src/spatial/model.ts'
-import { fixture } from './fixtures/spatial.ts'
+import { frameBox, projectBox, reconstruct, shotProjection } from '../src/spatial/model.ts'
+import { fixture, paintDepth } from './fixtures/spatial.ts'
 import { openPhoto } from '../src/document/photo.ts'
 import { setLayerPosition } from '../src/document/model.ts'
 import { changeText, openSVG, sanitizeSVG, textStyle } from '../src/document/svg.ts'
@@ -230,6 +230,8 @@ async function run() {
     const cached = await analyze(source,flat.canvas,job.signal)
     check(scene === cached && requests.length===calls+1 && requests.at(-1)?.task==='scene',
       'flat picture builds a 3D scene once per unchanged document')
+    check(scene.depthSource === 'layout' && scene.objects.every((o, i) => o.origin.z === -fixture.objects[i].depthCm / 100),
+      'missing depth image preserves the supplied layout')
     const positions = scene.objects.map(s=>s.origin)
     let unchanged = false
     try { await renderSpatial(source,flat.canvas,scene,positions,bg.canvas,job.signal) }
@@ -284,12 +286,19 @@ async function run() {
     dispose(reframed.doc)
     const other = { ...source }
     const analysisCount = requests.length
-    fixtures.push({ text: JSON.stringify(fixture),assets:[] })
+    const depth = surface(1024, 1024)
+    paintDepth(depth)
+    fixtures.push({ text: JSON.stringify(fixture),assets:[await photo(depth.canvas)] })
     const dense = await analyze(other, flat.canvas, job.signal)
     const again = await analyze(other, flat.canvas, job.signal)
-    check(again === dense && requests.length===analysisCount+1 &&
-      dense.objects.every((o, i) => o.origin.z === -fixture.objects[i].depthCm / 100),
-      'cached scene uses the supplied camera depths without a second analysis')
+    check(again === dense && requests.length===analysisCount+1 && dense.depthSource === 'map' &&
+      dense.objects[0].origin.z > scene.objects[0].origin.z &&
+      dense.objects.every((o, i) => frameBox(projectBox(dense,o,o.origin)).join() === fixture.objects[i].box.join()),
+      'cached depth refinement changes placement without shifting the original subject boxes')
+    fixtures.push({ text: JSON.stringify(fixture),assets:[{mimeType:'image/png', data:'AAAA'}] })
+    const damaged = await analyze({ ...source }, flat.canvas, job.signal)
+    check(damaged.depthSource === 'layout' && damaged.objects.length === scene.objects.length,
+      'undecodable depth image leaves the scene editable')
     const start = requests.length
     const origins = dense.objects.map(s => s.origin)
     const movedSubjects = origins.map((p, i) => i === 1 ? null : i ? p : { ...p, x: p.x+0.25, z: p.z*1.25 })

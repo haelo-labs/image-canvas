@@ -185,7 +185,8 @@ export function mountScene(
     frame = 0
     marker.visible = false
     if (dirty) {
-      capture(preview, composing ? 1280 : Math.min(480, canvas.width, canvas.height))
+      const previewEdge = Math.min(moving ? 480 : 768, canvas.width, canvas.height)
+      capture(preview, composing ? 1280 : previewEdge)
       if (composing) {
         const degrees = (radians: number) => Math.round((radians * 1800) / Math.PI) / 10
         const side = degrees(finder.getAzimuthalAngle())

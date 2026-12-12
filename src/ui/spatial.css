@@ -32,6 +32,7 @@ dialog.studio {
 .studio-back:hover, .studio-state button:hover { background: white }
 .studio-title { display: flex; align-items: center; gap: 9px; font-size: 15px; font-weight: 570; letter-spacing: -.04em }
 .studio-title span { font-size: 13px; font-weight: 420; letter-spacing: -.02em; color: #595b67; margin-left: 3px }
+.studio-title span[title] { pointer-events: auto }
 .studio-done { justify-self: end; background: #24232d; color: white }
 .studio-done:disabled { background: #ffffff6b; color: #666570 }
 .studio-done:not(:disabled):hover { background: #48425b }
@@ -71,14 +72,26 @@ dialog.studio {
 .studio-instructions { font-size: 12px; gap: 16px; color: #494953; text-shadow: 0 1px 5px #ffffffcc }
 .studio-inset:not([hidden]) {
   position: absolute; top: 84px; right: var(--edge); padding: 4px; border-radius: 15px;
-  display: flex; flex-direction: column; gap: 2px; background: #fbfbfce8; box-shadow: 0 5px 25px #20203219;
+  display: flex; flex-direction: column; gap: 4px; background: #fbfbfce8; box-shadow: 0 5px 25px #20203219;
   font-size: 11px; font-weight: 510;
 }
 .studio-inset:has(.framing), .studio-inset:has(.inspecting) { padding: 0 }
 .studio-photo { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px }
-.studio-photo canvas { max-width: min(19vw,194px); max-height: min(24vh,218px); border-radius: 11px }
-.studio-photo button, .studio-reframe { gap: 5px; height: 27px; padding: 0 5px }
-.studio-photo button::after { content: ''; position: absolute; inset: 0 }
+.studio-photo canvas { max-width: min(30vw,320px); max-height: min(42dvh,384px); border-radius: 11px }
+.studio-expand {
+  position: absolute; inset: 0; align-items: flex-start; justify-content: flex-end;
+  padding: 6px; border-radius: 11px; cursor: zoom-in;
+}
+.studio-expand svg {
+  opacity: 0; transition: opacity .15s; padding: 6px; border-radius: 50%;
+  background: #fbfbfcf2; box-shadow: 0 1px 5px #14162b22;
+}
+@media (hover: hover) {
+  .studio-expand:hover svg { opacity: 1 }
+}
+.studio-expand:focus-visible svg { opacity: 1 }
+.studio-photo.inspecting button, .studio-reframe { gap: 5px; height: 27px; padding: 0 5px }
+.studio-photo.inspecting button::after { content: ''; position: absolute; inset: 0 }
 .studio-reframe { background: #2020300b; border-radius: 11px; height: 30px; font-size: 12px }
 .studio-reframe:hover:not(:disabled) { background: #20203016 }
 .studio-photo.inspecting, .studio-photo.framing {
@@ -96,7 +109,7 @@ dialog.studio {
   .studio-top .studio-back { width: 39px; padding: 0 }
   .studio-top { grid-template-columns: auto 1fr auto; gap: 12px }
   .studio-inset:not([hidden]) { top: 72px }
-  .studio-photo canvas { max-height: 120px; max-width: 115px }
+  .studio-photo canvas { max-width: min(38vw,225px); max-height: min(32dvh,250px) }
   .studio-instructions { flex-direction: column; gap: 5px }
   .studio-tools { gap: 1px; padding: 6px }
   .studio-pick { padding: 0 7px; gap: 4px }
@@ -106,13 +119,12 @@ dialog.studio {
   .studio-title .lucide { display: none }
   .studio-top .studio-done { padding: 0 12px; font-size: 12px }
   .studio-instructions { font-size: 11px }
-  .studio-photo canvas { max-width: 92px; max-height: 104px }
 }
 @media (max-width: 360px) {
   .editing .actions .help { display: none }
 }
 @media (max-height: 510px) {
-  .studio-photo canvas { max-height: 80px; max-width: 116px }
+  .studio-photo canvas { max-height: 33dvh; max-width: min(28vw,220px) }
   .studio-bottom { bottom: 10px }
   .studio-instructions { display: none }
 }

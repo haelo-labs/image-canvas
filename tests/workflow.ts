@@ -1,6 +1,6 @@
 // Isolated UI test fixture for cancellation, undo, redo and stale response handling.
 // Run from tests/workflow.html only. No credentials, uploads or outbound requests.
-import { fixture } from './fixtures/spatial.ts'
+import { fixture, paintDepth } from './fixtures/spatial.ts'
 import { surface } from '../src/document/composite.ts'
 import { bytes, dimensions } from '../src/document/raster.ts'
 import { photo } from '../src/ai/client.ts'
@@ -17,6 +17,9 @@ subject.fill()
 const plate = await photo(scene.canvas)
 scene.drawImage(subject.canvas, 0, 0)
 const full = await photo(scene.canvas)
+const depth = surface(720, 540)
+paintDepth(depth)
+const map = await photo(depth.canvas)
 const part = await photo(subject.canvas)
 const update = surface(240, 240)
 update.fillStyle = '#5845b0'
@@ -32,7 +35,7 @@ window.fetch = async (url, init) => {
   const request: RequestData = JSON.parse(String(init?.body))
   document.querySelector('aside')!.textContent = 'TEST ONLY · simulated responses · ' + ++calls + ' calls'
   if (request.task === 'scene') {
-    return Response.json({ text:JSON.stringify(fixture), assets:[] })
+    return Response.json({ text:JSON.stringify(fixture), assets:[map] })
   }
   if (request.task === 'mask') {
     const painted = request.images.length === 2 && request.prompt.includes('Edit only the marked area')

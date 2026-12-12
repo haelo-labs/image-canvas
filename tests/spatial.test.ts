@@ -55,8 +55,8 @@ test('scene analysis uses exactly one picture, a fixed schema and a text respons
     images: [{ mimeType: 'image/jpeg' as const, data: 'AAAA' }],
   }
   const config = payload(input).generationConfig
-  assert.equal(modelFor(input), 'gemini-4-carbon')
-  assert.equal(config.thinkingConfig?.thinkingLevel, 'HIGH')
+  assert.equal(modelFor(input), 'gemini-4-neon')
+  assert.equal(config.thinkingConfig?.thinkingLevel, 'MEDIUM')
   assert.equal(config.responseJsonSchema, sceneSchema)
   assert.doesNotMatch(JSON.stringify(config.responseJsonSchema), /"minItems"|"maxItems"|"enum"/)
   assert.equal(config.responseMimeType, 'application/json')

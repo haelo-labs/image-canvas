@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Mesh, Vector3 } from 'three'
+import { metres, refineScene } from '../src/spatial/depth.ts'
 import { constrain, frameBox, projectBox, reconstruct } from '../src/spatial/model.ts'
 import { sculptScene } from '../src/spatial/geometry.ts'
 import { fixture } from './fixtures/spatial.ts'
@@ -72,4 +73,121 @@ test('the idle scene and saved guide use ten times the moving mesh detail with b
   assert.ok(total >= 172448 * 10)
   assert.ok(total >= moving * 10)
   assert.ok(draws <= 120)
+})
+
+function mapPixels(pixel: (x: number, y: number) => number[]) {
+  const width = 192,
+    height = 192
+  const data = new Uint8ClampedArray(width * height * 4)
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) data.set([...pixel(x / width, y / height), 255], (y * width + x) * 4)
+  return { data, width, height }
+}
+
+const sky = [255, 255, 255],
+  green = [0, 255, 0],
+  blue = [0, 0, 255],
+  cyan = [0, 255, 255]
+function sceneOf(...objects: typeof fixture.objects) {
+  return reconstruct(JSON.stringify({ ...fixture, objects, headings: [-28] }), { width: 1000, height: 1000 })
+}
+
+test('metric palette decodes intermediate hues, JPEG noise, sky and invalid samples', () => {
+  assert.equal(metres(0, 255, 0), 3.23)
+  assert.ok(Math.abs(metres(3, 252, 64) - 3.685) < 0.02)
+  assert.equal(metres(255, 0, 255), 16.5)
+  assert.equal(metres(255, 255, 255), Infinity)
+  assert.equal(metres(138, 138, 138), 0)
+})
+
+test('depth refines near and far anchors without changing the registered camera boxes or shared directions', () => {
+  const [walker, , tower, steps] = fixture.objects
+  const layout = sceneOf(
+    { ...walker, box: [300, 200, 950, 500], depthCm: 400 },
+    { ...tower, box: [0, 100, 800, 700], depthCm: 700 },
+  )
+  const map = mapPixels((x, y) => (x >= 0.2 && x <= 0.5 && y >= 0.3 ? green : blue))
+  const refined = refineScene(layout, map)
+  assert.equal(refined.depthSource, 'map')
+  assert.equal(refined.original, layout.original)
+  assert.equal(layout.objects[0].origin.z, -4)
+  assert.ok(refined.objects[0].origin.z > -4 && refined.objects[1].origin.z < -7)
+  for (const [i, s] of refined.objects.entries()) {
+    assert.deepEqual(frameBox(projectBox(refined, s, s.origin)), frameBox(layout.objects[i].box))
+    assert.equal(s.yaw, layout.objects[i].yaw)
+    assert.ok(Math.abs(s.height / s.width - layout.objects[i].height / layout.objects[i].width) < 1e-8)
+  }
+  const aligned = refineScene(
+    sceneOf(tower, steps),
+    mapPixels((_, y) => (y < 0.66 ? blue : cyan)),
+  )
+  assert.equal(aligned.depthSource, 'map')
+  assert.equal(aligned.objects[0].yaw, aligned.objects[1].yaw)
+})
+
+test('bad aspect, flat maps, photos, transparent pixels and severe range errors leave the layout alone', () => {
+  const layout = sceneOf(fixture.objects[0])
+  const valid = mapPixels((_, y) => (y < 0.2 ? sky : green))
+  for (const map of [
+    mapPixels(() => green),
+    mapPixels(() => [100, 110, 120]),
+    mapPixels((_, y) => (y < 0.2 ? sky : blue)),
+    { ...valid, width: 162 },
+    { ...valid, data: valid.data.map((v, i) => (i % 4 === 3 ? 0 : v)) },
+  ])
+    assert.equal(refineScene(layout, map), layout)
+})
+
+test('depth from an off-center torso takes priority over background between limbs', () => {
+  const joints = Array.from({ length: 13 }, () => [20, 70, 50])
+  joints[7] = joints[8] = [20, 40, 50]
+  const layout = reconstruct(
+    JSON.stringify({
+      ...fixture,
+      objects: [{ ...fixture.objects[0], joints, box: [0, 0, 1000, 1000], depthCm: 400 }],
+    }),
+    { width: 192, height: 192 },
+  )
+  const refined = refineScene(
+    layout,
+    mapPixels((x) => (x < 0.3 ? green : blue)),
+  )
+  assert.equal(refined.depthSource, 'map')
+  assert.ok(refined.objects[0].origin.z > -4)
+})
+
+test('contradictory samples cannot push a foreground object behind an overlapping surface', () => {
+  const layout = sceneOf(
+    { ...fixture.objects[0], depthCm: 400, box: [200, 200, 900, 450] },
+    { ...fixture.objects[4], depthCm: 450, box: [400, 0, 600, 1000] },
+  )
+  const refined = refineScene(
+    layout,
+    mapPixels((x) => (x < 0.45 ? cyan : green)),
+  )
+  assert.ok(refined.objects[0].origin.z > refined.objects[1].origin.z)
+})
+
+test('a skyline in a depth map adds terrain detail and leaves the original estimate intact', () => {
+  const layout = sceneOf({ ...fixture.objects[7], box: [100, 0, 900, 1000], depthCm: 1000 })
+  const refined = refineScene(
+    layout,
+    mapPixels((x, y) => (y < 0.1 + 0.4 * Math.abs(0.5 - x) ? sky : blue)),
+  )
+  const ridge = refined.objects[0].ridge!
+  assert.equal(ridge.length, 65)
+  assert.ok(ridge[32] > 0.95 && ridge[0] < 0.8 && ridge[64] < 0.8)
+  assert.equal(layout.objects[0].ridge, undefined)
+})
+
+test('independent depth estimates preserve a common floor and ignore object array order', () => {
+  const walker = { ...fixture.objects[0], box: [150, 100, 950, 350], depthCm: 300 }
+  const wall = { ...fixture.objects[2], box: [100, 200, 700, 950], depthCm: 600 }
+  const layout = sceneOf(walker, wall)
+  const map = mapPixels((x) => (x < 0.35 ? [128, 255, 0] : blue))
+  const refined = refineScene(layout, map)
+  assert.equal(refined.depthSource, 'map')
+  const [person, building] = refined.objects
+  assert.ok(Math.abs(person.origin.y - building.origin.y) < 0.04)
+  assert.deepEqual(refineScene(sceneOf(wall, walker), map).objects.reverse(), refined.objects)
 })

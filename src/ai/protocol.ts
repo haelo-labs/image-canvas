@@ -1,6 +1,5 @@
 export const imageModel = 'gemini-nano-banana-3'
 export const planner = 'gemini-4-neon'
-export const sceneModel = 'gemini-4-carbon'
 export const reframeModel = 'gemini-3-pro-image'
 export const ratios = [
   '1:1',

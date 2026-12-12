@@ -274,7 +274,17 @@ export function SpatialEditor({ doc, source, close, apply }: Props) {
             <ArrowLeft size={17} /> <span>Image editor</span>
           </button>
           <div className="studio-title">
-            <Box size={18} /> Spatial edit <span>Estimated 3D</span>
+            <Box size={18} /> Spatial edit{' '}
+            <span
+              title={
+                model &&
+                (model.depthSource === 'map'
+                  ? 'Scene layout refined with a depth map'
+                  : 'Using scene layout only. No usable depth map was returned.')
+              }
+            >
+              Estimated 3D
+            </span>
           </div>
           <button
             className="studio-done"
@@ -323,17 +333,22 @@ export function SpatialEditor({ doc, source, close, apply }: Props) {
           />
           {!composing && (
             <button
+              className={inspect ? undefined : 'studio-expand'}
               onClick={() => {
                 if (!inspect) view.current?.enlarge()
                 setInspect(!inspect)
               }}
               disabled={rendering}
               aria-expanded={inspect}
-              aria-label="Photo view"
-              title="Preview the locked photo camera"
+              aria-label={inspect ? 'Close photo view' : 'Photo view'}
             >
-              <LockKeyhole size={12} /> {framing ? 'New frame' : 'Photo view'}{' '}
-              {inspect ? <X size={15} /> : <Maximize2 size={12} />}
+              {inspect ? (
+                <>
+                  <LockKeyhole size={12} /> {framing ? 'New frame' : 'Photo view'} <X size={15} />
+                </>
+              ) : (
+                <Maximize2 size={26} />
+              )}
             </button>
           )}
         </div>

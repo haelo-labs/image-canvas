@@ -4,9 +4,9 @@ import { StringDecoder } from 'node:string_decoder'
 import { Writable } from 'node:stream'
 import { MAX_TOTAL_PIXELS } from '../src/document/manifest.ts'
 import { sceneSchema } from '../src/spatial/model.ts'
+import { depthPrompt } from '../src/spatial/depth.ts'
 import {
   imageModel,
-  sceneModel,
   reframeModel,
   planner,
   planSchema,
@@ -41,8 +41,7 @@ function validImage(image: Photo) {
 // Pro supports up to 21:9. Use the native wide image model for panoramic
 // ratios and the native mask model for locked-camera edits.
 export function modelFor({ task, ratio }: RequestData) {
-  if (task === 'scene') return sceneModel
-  if (task === 'plan') return planner
+  if (task === 'scene' || task === 'plan') return planner
   if (task === 'reframe' && (!ratio || !['1:4', '4:1', '1:8', '8:1'].includes(ratio))) return reframeModel
   return imageModel
 }
@@ -79,7 +78,7 @@ export function payload(input: RequestData) {
   const generationConfig =
     task === 'plan' || task === 'scene'
       ? {
-          thinkingConfig: { thinkingLevel: task === 'scene' ? 'HIGH' : 'LOW' },
+          thinkingConfig: { thinkingLevel: task === 'scene' ? 'MEDIUM' : 'LOW' },
           responseMimeType: 'application/json',
           responseJsonSchema: task === 'scene' ? sceneSchema : planSchema,
         }
@@ -120,6 +119,8 @@ export function normalize(data: Reply, task: RequestData['task']): Result {
   const reason = c?.finishReason ?? ''
   if (data?.promptFeedback?.blockReason || /SAFETY|PROHIBITED|RECITATION|BLOCKLIST|SPII|IMAGE_OTHER/.test(reason))
     throw new Failure(422, 'The AI service declined this request. Try a different image or instruction.')
+  if (task === 'scene' && reason === 'MAX_TOKENS')
+    throw new Failure(502, 'The scene analysis reached its output limit before finishing. Your picture is unchanged.')
   if (reason !== 'STOP' || !Array.isArray(c?.content?.parts))
     throw new Failure(502, 'The result was incomplete. Try a smaller request.')
   const assets: Asset[] = []
@@ -263,6 +264,36 @@ function generate(input: RequestData, key: string, signal: AbortSignal) {
   })
 }
 
+// One editor job, two independent model requests. generate validates the
+// scene input synchronously before the optional map can be requested.
+export async function generateScene(input: RequestData, key: string, signal: AbortSignal, send = generate) {
+  signal.throwIfAborted()
+  const stop = new AbortController()
+  const deadline = AbortSignal.timeout(90_000)
+  const job = AbortSignal.any([signal, stop.signal, deadline])
+  const mapSignal = AbortSignal.any([job, AbortSignal.timeout(60_000)])
+  try {
+    const layout = send(input, key, job)
+    const depth = async () => {
+      try {
+        const result = await send({ task: 'image', prompt: depthPrompt, images: input.images, size: '1K' }, key, mapSignal)
+        return result.assets
+      } catch {
+        // A missing depth image can still leave a complete editable scene.
+        return []
+      }
+    }
+    const [scene, assets] = await Promise.all([layout, depth()])
+    job.throwIfAborted()
+    return { text: scene.text, assets }
+  } catch (error) {
+    if (deadline.aborted) throw new Failure(504, 'Scene analysis timed out. Your picture is unchanged.')
+    throw error
+  } finally {
+    stop.abort()
+  }
+}
+
 export function localOrigin(req: Pick<IncomingMessage, 'headers' | 'socket'>) {
   const { host, origin } = req.headers
   return (
@@ -291,7 +322,7 @@ export function api(key?: string) {
       if (running) throw new Failure(429, 'An image request is already in progress.')
       running = acquired = true
       const input: RequestData = await read(req, 20_000_000, 'The upload exceeds 20 MB. Remove a reference.')
-      const result = await generate(input, key, signal)
+      const result = input?.task === 'scene' ? await generateScene(input, key, signal) : await generate(input, key, signal)
       if (input.task === 'layers') {
         const reply = layerResponse(result)
         res.setHeader('Content-Type', reply.headers.get('Content-Type')!)

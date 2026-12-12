@@ -1,12 +1,13 @@
 import { generate, photo } from '../ai/client.ts'
 import type { Change } from '../ai/edit.ts'
-import type { Photo, RequestData } from '../ai/protocol.ts'
+import type { Asset, Photo, RequestData } from '../ai/protocol.ts'
 import { matchedRatio } from '../ai/intent.ts'
 import { binary, clip, maskSize } from '../ai/masks.ts'
 import { surface } from '../document/composite.ts'
 import { MAX_LAYERS, MAX_TOTAL_PIXELS } from '../document/manifest.ts'
 import type { ImageDocument, Rect, Size } from '../document/model.ts'
 import { bytes, decode, draw } from '../document/raster.ts'
+import { refineScene } from './depth.ts'
 import {
   changes,
   frameBox,
@@ -24,7 +25,28 @@ import {
 const cache = new WeakMap<ImageDocument, Reconstruction>()
 export const analyzed = (doc: ImageDocument) => cache.has(doc)
 
+async function applyMap(layout: Reconstruction, asset: Asset | Blob, signal: AbortSignal) {
+  let bitmap: ImageBitmap
+  try {
+    bitmap = await decode(asset instanceof Blob ? asset : new Blob([bytes(asset.data)], { type: asset.mimeType }))
+  } catch {
+    return layout
+  }
+  try {
+    signal.throwIfAborted()
+    const scale = Math.min(1, 768 / Math.max(bitmap.width, bitmap.height))
+    const width = Math.round(bitmap.width * scale)
+    const height = Math.round(bitmap.height * scale)
+    if (Math.min(width, height) < 32) return layout
+    const ctx = draw(bitmap, { width, height })
+    return refineScene(layout, ctx.getImageData(0, 0, width, height))
+  } finally {
+    bitmap.close()
+  }
+}
+
 export async function analyze(doc: ImageDocument, image: HTMLCanvasElement, signal: AbortSignal) {
+  signal.throwIfAborted()
   const previous = cache.get(doc)
   if (previous) return previous
   maskSize(doc)
@@ -38,9 +60,11 @@ export async function analyze(doc: ImageDocument, image: HTMLCanvasElement, sign
   }
   const input = await photo(image, 2048, true)
   signal.throwIfAborted()
-  const { text } = await generate({ task: 'scene', prompt: reconstructPrompt, images: [input] }, signal)
+  const { text, assets } = await generate({ task: 'scene', prompt: reconstructPrompt, images: [input] }, signal)
   signal.throwIfAborted()
-  const model = reconstruct(text, doc)
+  const layout = reconstruct(text, doc)
+  const model = assets[0] ? await applyMap(layout, assets[0], signal) : layout
+  signal.throwIfAborted()
   cache.set(doc, model)
   return model
 }
