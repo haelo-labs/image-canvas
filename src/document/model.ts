@@ -20,20 +20,22 @@ export function paintable(layer: Layer<unknown>) {
   return layer.visible && layer.opacity > 0
 }
 
-/** Absolute document pixels and a zero-based stack index (back to front). */
-export type LayerPosition = Partial<Point & { z: number }>
+/** Placed rectangle in document pixels and a zero-based stack index (back to front).
+ * The decoded source is shared across moves, resizes and undo history. */
+export type LayerPosition = Partial<Rect & { z: number }>
 
 export function setLayerPosition<T>(doc: ImageDocument<T>, id: string, position: LayerPosition): ImageDocument<T> {
   const from = doc.layers.findIndex(layer => layer.id === id)
   if (from < 0) return doc
   const layer = doc.layers[from]
-  const { x = layer.x, y = layer.y, z = from } = position
-  if (![x, y, z].every(Number.isSafeInteger) || z < 0 || z >= doc.layers.length) return doc
-  const moved = x !== layer.x || y !== layer.y
-  if (!moved && z === from) return doc
+  const { x = layer.x, y = layer.y, width = layer.width, height = layer.height, z = from } = position
+  if (![x, y, width, height, z].every(Number.isSafeInteger) || width < 1 || height < 1 ||
+      z < 0 || z >= doc.layers.length) return doc
+  const changed = x !== layer.x || y !== layer.y || width !== layer.width || height !== layer.height
+  if (!changed && z === from) return doc
   const layers = [...doc.layers]
   layers.splice(from, 1)
-  layers.splice(z, 0, moved ? { ...layer, x, y } : layer)
+  layers.splice(z, 0, changed ? { ...layer, x, y, width, height } : layer)
   return { ...doc, layers }
 }
 

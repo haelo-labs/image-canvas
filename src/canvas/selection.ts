@@ -1,5 +1,5 @@
 import type { Texture } from '../document/composite.ts'
-import type { Point } from '../document/model.ts'
+import type { Point, Rect, Size } from '../document/model.ts'
 import { unproject, type Projection } from './camera.ts'
 
 export interface HitPlane {
@@ -41,6 +41,11 @@ export function cycleAt(ids: string[], selected: string | null) {
   if (!ids.length) return null
   const current = selected ? ids.indexOf(selected) : -1
   return ids[(current + 1) % ids.length]
+}
+
+// A single image filling the document keeps its original drag-to-pan behavior.
+export function canMove(layer: Rect, doc: Size, count: number) {
+  return count > 1 || layer.x !== 0 || layer.y !== 0 || layer.width !== doc.width || layer.height !== doc.height
 }
 
 export interface Move {

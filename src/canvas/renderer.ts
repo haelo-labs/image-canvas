@@ -1,7 +1,8 @@
-import { flatten, shiftedTexture, texture, type Texture } from '../document/composite.ts'
-import type { ImageDocument, Point, Size } from '../document/model.ts'
+import { flatten, shiftedTexture, sourceCrop, texture, type Texture } from '../document/composite.ts'
+import type { ImageDocument, Layer, Point, Rect, Size } from '../document/model.ts'
 import { clamp, cssMatrix, layout, project, type Camera } from './camera.ts'
-import { hitsAt, pick, previewIndex, type HitPlane, type Move } from './selection.ts'
+import { canMove, hitsAt, pick, previewIndex, type HitPlane, type Move } from './selection.ts'
+import { contentBounds, handles, resizeCursor, type Handle } from './resize.ts'
 
 function makePlane(texture: Texture, index: number) {
   const element = document.createElement('div')
@@ -19,14 +20,32 @@ function makePlane(texture: Texture, index: number) {
 export function prepare(doc: ImageDocument) {
   const textures = doc.layers.map(layer => texture(layer, doc)).filter(t => t !== null)
   if (!textures.length) throw new Error('No visible pixels inside this document.')
-  return { textures, flat: flatten(doc) }
+  const crops = new Map(textures.map(t => [t.layer.id, sourceCrop(t, doc)]))
+  return { textures, crops, flat: flatten(doc) }
 }
 
-function positionFrame(element: HTMLElement, hit: HitPlane, scale: number, weight: number) {
-  element.style.width = hit.texture.width + 'px'
-  element.style.height = hit.texture.height + 'px'
-  element.style.transform = cssMatrix(hit.projection, hit.texture)
+function positionFrame(element: HTMLElement, hit: HitPlane, scale: number, weight: number, box: Rect = hit.texture) {
+  element.style.width = box.width + 'px'
+  element.style.height = box.height + 'px'
+  element.style.transform = cssMatrix(hit.projection, box)
   element.style.setProperty('--line', weight / scale + 'px')
+}
+
+function addHandles(outline: HTMLElement) {
+  const targets = new Map<EventTarget, Handle>()
+  for (const handle of Object.keys(handles) as Handle[]) {
+    const [x, y] = handles[handle]
+    const node = document.createElement('span')
+    node.className = 'resize-handle'
+    node.dataset.handle = handle
+    node.style.left = (x + 1) * 50 + '%'
+    node.style.top = (y + 1) * 50 + '%'
+    node.style.cursor = resizeCursor(handle)
+    node.title = x && y ? 'Resize proportionally · Shift to stretch' : 'Stretch · Shift to keep proportions'
+    outline.append(node)
+    targets.set(node, handle)
+  }
+  return targets
 }
 
 // Keep the handle on the visible part of a magnified plane. In a tight crop
@@ -48,6 +67,8 @@ export function createRenderer(host: HTMLDivElement, initial: ImageDocument, ass
   let planes = assets.textures.map(makePlane)
   const outline = document.createElement('div')
   outline.className = 'selection'
+  const targets = addHandles(outline)
+  const bounds = (layer: Layer) => contentBounds(layer, assets.crops.get(layer.id)!)
   const hoverBox = document.createElement('div')
   hoverBox.className = 'flat-hover'
   const container = document.createElement('div')
@@ -79,10 +100,12 @@ export function createRenderer(host: HTMLDivElement, initial: ImageDocument, ass
     const index = doc.layers.findIndex((layer, i) => layer !== displayed.layers[i])
     if (index >= 0) {
       const a = displayed.layers[index], b = doc.layers[index]
-      const singleMove = a.id === b.id && doc.layers.every((layer, i) => i === index || layer === displayed.layers[i])
-      const dirty = singleMove ? {
-        x: Math.min(a.x, b.x), y: Math.min(a.y, b.y),
-        width: a.width + Math.abs(a.x - b.x), height: a.height + Math.abs(a.y - b.y),
+      const singleEdit = a.id === b.id && doc.layers.every((layer, i) => i === index || layer === displayed.layers[i])
+      const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y)
+      const dirty = singleEdit ? {
+        x, y,
+        width: Math.max(a.x + a.width, b.x + b.width) - x,
+        height: Math.max(a.y + a.height, b.y + b.height) - y,
       } : undefined
       flatten(doc, flat, dirty)
     }
@@ -95,7 +118,7 @@ export function createRenderer(host: HTMLDivElement, initial: ImageDocument, ass
       const plane = planes.find(p => p.texture.layer.id === layer.id)
       if (!plane) continue
       const original = plane.texture.layer
-      if (layer.x !== original.x || layer.y !== original.y) {
+      if (layer !== original) {
         const shifted = shiftedTexture(plane.texture, layer, doc)
         if (!shifted) return false
         if (shifted.canvas !== plane.texture.canvas) {
@@ -152,26 +175,29 @@ export function createRenderer(host: HTMLDivElement, initial: ImageDocument, ass
       flat.style.transform = cssMatrix(projection, { ...initial, x: 0, y: 0 })
       hits = planes.map((p, index) => {
         p.slot = index
-        const source = p.texture
-        const layer = preview && source.layer.id === selected && preview.layers.find(l => l.id === selected)
-        const texture = layer ? { ...source,
-          x: source.x + layer.x - source.layer.x, y: source.y + layer.y - source.layer.y,
-        } : source
-        return { texture, opacity: 1, projection }
+        return { texture: p.texture, opacity: 1, projection }
       })
     }
 
     const activeIndex = order.findIndex(p => p.texture.layer.id === selected)
     const active = hits[activeIndex]
     const hover = pointer && !move && order.length > 1 ? pick(hits, pointer)?.id : null
-    const movable = !expanded && pointer && active && order.length > 1 && pick([active], pointer)
+    const movable = !expanded && pointer && active && canMove(active.texture.layer, initial, order.length) && pick([active], pointer)
     host.style.cursor = movable ? 'move' : hover ? 'pointer' : 'grab'
     const over = !expanded && hover && hover !== selected ? hits.find(h => h.texture.layer.id === hover) : null
     hoverBox.hidden = !over
     if (over) positionFrame(hoverBox, over, scale, 1.15)
     outline.hidden = !active
     if (active) {
-      positionFrame(outline, active, scale, 1.5 + 0.35 * strength)
+      const layer = preview?.layers.find(l => l.id === selected) ?? active.texture.layer
+      const box = expanded ? active.texture : bounds(layer)
+      positionFrame(outline, active, scale, 1.5 + 0.35 * strength, box)
+      // Handles stay circular and the same screen size at every zoom level.
+      outline.classList.toggle('resizable', !expanded && !move)
+      outline.style.setProperty('--inverse-scale', String(1 / scale))
+      outline.classList.toggle('narrow', box.width * scale < 48)
+      outline.classList.toggle('short', box.height * scale < 48)
+      outline.classList.toggle('tiny', Math.min(box.width, box.height) * scale < 20)
       outline.style.setProperty('--pad', (active.pad ?? 0) + 'px')
       outline.style.setProperty('--radius', ((active.radius ?? 0) + (active.pad ?? 0)) + 'px')
       outline.style.setProperty('--strength', String(strength))
@@ -206,7 +232,8 @@ export function createRenderer(host: HTMLDivElement, initial: ImageDocument, ass
     return animating
   }
   return {
-    draw, apply, view, viewport, grip,
+    draw, apply, view, viewport, grip, bounds,
+    handleAt: (target: EventTarget | null) => target ? targets.get(target) : undefined,
     get layers() { return planes.map(p => p.texture.layer) },
     hits: (p: Point) => hitsAt(hits, p).map(hit => hit.id),
     destroy: () => host.replaceChildren(),

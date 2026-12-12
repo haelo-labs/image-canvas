@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { bindCanvas, type Picker, type ViewInfo } from '../src/canvas/interactions.ts'
 import { initialCamera, layout, project, unproject } from '../src/canvas/camera.ts'
 import type { Renderer } from '../src/canvas/renderer.ts'
+import type { Handle } from '../src/canvas/resize.ts'
 import type { ImageDocument } from '../src/document/model.ts'
 
 const size = { width: 1000, height: 600 }
@@ -34,6 +35,8 @@ function setup(t: TestContext, count = 3, reduced = true) {
   const scene: Renderer = {
     view: c => layout(doc, size, c, count),
     viewport: () => size, grip,
+    bounds: layer => layer,
+    handleAt: target => (target as { handle?: Handle })?.handle,
     get layers() { return layers }, hits: () => state.hits,
     draw(c, id, _move, _pointer, preview) {
       state.camera = { ...c }
@@ -63,6 +66,7 @@ function setup(t: TestContext, count = 3, reduced = true) {
     })
     Object.defineProperty(event, 'timeStamp', { value: now })
     if (attrs.onGrip) Object.defineProperty(event, 'target', { value: grip })
+    if (attrs.handle) Object.defineProperty(event, 'target', { value: { handle: attrs.handle } })
     host.dispatchEvent(event)
     flush()
     return event
@@ -356,4 +360,85 @@ test('single images cannot expand or reorder and still accept diagonal pans', t 
   send('pointerup', { clientX: 400, clientY: 360 })
   assert.deepEqual(state.camera, { ...initialCamera(), x: -100, y: 60 })
   assert.equal(state.edits.length, 0)
+})
+
+test('zoomed resize previews use the original dimensions, commit once and survive a depth edit', t => {
+  const { state, click, send, editor, flush } = setup(t)
+  click()
+  send('keydown', { key: '=' })
+  const before = state.camera
+  const { scale } = layout(size, size, before, 3)
+  const start = { clientX: 325, clientY: 224 }
+  const end = { clientX: 325 + 200 * scale, clientY: 224 + 120 * scale }
+  send('pointerdown', { ...start, handle: 'se' })
+  send('pointermove', { clientX: 359, clientY: 267 })
+  send('pointermove', end)
+  assert.equal(state.info.dimensions, '1200 × 720 px')
+  assert.equal(state.edits.length, 0)
+  send('pointerup', end)
+  assert.equal(state.edits.length, 1)
+  const layer = state.edits[0].layers[1]
+  assert.deepEqual([layer.width, layer.height, layer.x, layer.y], [1200, 720, 0, 0])
+  assert.deepEqual(state.camera, before)
+  assert.equal(state.info.dimensions, undefined)
+  editor.toggle()
+  flush()
+  editor.arrange(0)
+  flush()
+  assert.equal(state.edits[1].layers[0], layer)
+  send('keydown', { key: 'z', metaKey: true })
+  send('keydown', { key: 'z', metaKey: true })
+  assert.equal(state.edits.at(-1)?.layers[1].width, size.width)
+  send('keydown', { key: 'z', ctrlKey: true, shiftKey: true })
+  assert.equal(state.edits.at(-1)?.layers[1], layer)
+  assert.equal(state.selected, 'b')
+})
+
+test('handles take Shift and Option before canvas gestures, while Space and middle-button pan take priority', t => {
+  const { state, click, send } = setup(t)
+  click()
+  const mods = { shiftKey: true, altKey: true }
+  send('pointerdown', { handle: 'nw', ...mods })
+  send('pointerup', { clientX: 454, clientY: 300, ...mods })
+  const resized = state.edits[0].layers[1]
+  assert.deepEqual([resized.x, resized.y, resized.width, resized.height], [-50, 0, 1100, 600])
+  assert.deepEqual(state.camera, initialCamera())
+  send('keydown', { key: ' ' })
+  send('pointerdown', { handle: 'se' })
+  send('pointerup', { clientX: 556 })
+  send('keyup', { key: ' ' })
+  send('pointerdown', { button: 1, handle: 'w' })
+  send('pointerup', { clientY: 330 })
+  assert.deepEqual(state.camera, { ...initialCamera(), x: 56, y: 30 })
+  assert.equal(state.edits.length, 1)
+})
+
+test('tapping a handle and interrupting a resize leave the selection and history unchanged', t => {
+  const { state, send, click } = setup(t)
+  click()
+  click({ handle: 'w' })
+  for (const type of ['pointercancel', 'keydown', 'lostpointercapture', 'blur', 'wheel', 'pointerdown']) {
+    send('pointerdown', { handle: 'w' })
+    send('pointermove', { clientX: 565 })
+    assert.ok(state.preview)
+    send(type, { key: 'Escape', pointerId: type === 'pointerdown' ? 2 : 1, ctrlKey: type === 'wheel', deltaY: 4 })
+    send('pointerup', { pointerId: 2 })
+    send('pointerup', { clientX: 565 })
+    assert.equal(state.preview, null)
+    assert.equal(state.selected, 'b')
+    assert.equal(state.edits.length, 0)
+  }
+})
+
+test('a single image can be resized, then moved without exposing depth controls', t => {
+  const { state, send, click } = setup(t, 1)
+  click()
+  send('pointerdown', { handle: 'e' })
+  send('pointerup', { clientX: 408, clientY: 400 })
+  send('pointerdown')
+  send('pointerup', { clientX: 546, clientY: 300 })
+  const layer = state.edits.at(-1)!.layers[0]
+  assert.deepEqual([layer.width, layer.height, layer.x, layer.y], [900, 600, 50, 0])
+  assert.equal(state.info.hasGrip, false)
+  assert.deepEqual(state.camera, initialCamera())
 })

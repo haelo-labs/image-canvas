@@ -18,7 +18,8 @@ const accept = '.png,.jpg,.jpeg,.webp,.zip'
 type Session = { document: ImageDocument; assets: ReturnType<typeof prepare> }
 
 function Hint({ info, editor }: { info: ViewInfo; editor: ReturnType<typeof bindCanvas> | null }) {
-  if (info.count === 1) return <span>Single layer <b>·</b> Drag to pan <b>·</b> Pinch to zoom</span>
+  if (info.dimensions) return <><strong>{info.selection}</strong><b>·</b><span>{info.dimensions}</span></>
+  if (info.count === 1) return <span>Single layer <b>·</b> {info.selection ? 'Drag handles to resize' : 'Drag to pan'} <b>·</b> Pinch to zoom</span>
   return <>
     {info.selection && <>
       <strong>{info.selection}</strong>

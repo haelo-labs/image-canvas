@@ -1,8 +1,9 @@
-import type { ImageDocument, Layer, LayerPosition, Point } from '../document/model.ts'
+import type { ImageDocument, Layer, LayerPosition, Point, Rect } from '../document/model.ts'
 import { reorder, setLayerPosition } from '../document/model.ts'
 import { changeOpening, clamp, draggedIndex, initialCamera, unproject, zoomAt } from './camera.ts'
 import type { Renderer } from './renderer.ts'
-import { cycleAt, type Move } from './selection.ts'
+import { canMove, cycleAt, type Move } from './selection.ts'
+import { resizeCursor, resizeRect, type Handle } from './resize.ts'
 
 export interface ViewInfo {
   zoom: number
@@ -13,6 +14,7 @@ export interface ViewInfo {
   slot: number
   count: number
   moving: boolean
+  dimensions?: string
 }
 
 export type Picker = Point & { items: { id: string; name: string; position: number }[]; selected: string | null }
@@ -21,6 +23,7 @@ type Intent =
   | { kind: 'pan' }
   | { kind: 'pick'; ids: string[]; cycle: boolean }
   | { kind: 'spread'; hint: boolean }
+  | { kind: 'resize'; layer: Layer; box: Rect; handle: Handle; scale: number }
   | { kind: 'translate'; layer: Layer; scale: number; grab: Point; onClick: string }
   | { kind: 'reorder'; from: number; grab: Point }
 
@@ -74,17 +77,21 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
     const hover = gesture?.active || space || touches.size > 1 ? null : pointer
     const animating = scene.draw(camera, selected, move, hover, preview)
     if (gesture?.active) {
-      const kind = gesture.intent.kind
-      host.style.cursor = kind === 'spread' ? 'ew-resize' : kind === 'translate' ? 'move' : 'grabbing'
+      const intent = gesture.intent
+      host.style.cursor = intent.kind === 'resize' ? resizeCursor(intent.handle) :
+        intent.kind === 'spread' ? 'ew-resize' : intent.kind === 'translate' ? 'move' : 'grabbing'
     }
     const layers = scene.layers
     const index = layers.findIndex(l => l.id === selected)
+    const resizing = gesture?.intent.kind === 'resize' && preview?.layers.find(l => l.id === selected)
+    const box = resizing && scene.bounds(resizing)
     const info: ViewInfo = {
       zoom: Math.round(camera.zoom * 100), expanded: camera.open > 0,
       overlay: camera.zoom > 1 || Math.abs(camera.y) > 16 || Math.abs(camera.travel) > .5,
       hasGrip: !scene.grip.hidden,
       selection: layers[index]?.name, slot: move ? Math.round(move.slot) : index,
       count, moving: !!move || !!preview,
+      dimensions: box ? `${Math.round(box.width)} × ${Math.round(box.height)} px` : undefined,
     }
     const key = JSON.stringify(info)
     if (lastInfo !== key) { onInfo(info); lastInfo = key }
@@ -176,6 +183,12 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
   // through a pan must never turn it into a document edit.
   function intentFor(e: PointerEvent, start: Point, hint: boolean): Intent {
     if (e.button === 1 || space) return { kind: 'pan' }
+    // Grips own their modifiers. Shift on the artwork still controls spacing.
+    const handle = scene.handleAt(e.target)
+    if (handle && selected && !camera.open) {
+      const layer = scene.layers.find(l => l.id === selected)!
+      return { kind: 'resize', layer, box: scene.bounds(layer), handle, scale: scene.view(camera).scale }
+    }
     if (count > 1 && (hint || e.shiftKey)) return { kind: 'spread', hint }
     if (camera.open && selected && e.target === scene.grip) {
       const from = scene.layers.findIndex(l => l.id === selected)
@@ -185,10 +198,12 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
     const ids = scene.hits(start)
     // A selected shape remains draggable through an overlap. A plain click
     // without movement still picks the frontmost visible pixel.
-    if (!camera.open && spreadGoal === null && count > 1 && selected && ids.includes(selected) && !e.altKey) {
+    if (!camera.open && spreadGoal === null && selected && ids.includes(selected) && !e.altKey) {
       const layer = scene.layers.find(l => l.id === selected)!
-      const view = scene.view(camera)
-      return { kind: 'translate', layer, scale: view.scale, grab: unproject(view.plane(0), start), onClick: ids[0] }
+      if (canMove(layer, doc, count)) {
+        const view = scene.view(camera)
+        return { kind: 'translate', layer, scale: view.scale, grab: unproject(view.plane(0), start), onClick: ids[0] }
+      }
     }
     return { kind: 'pick', ids, cycle: e.altKey }
   }
@@ -201,7 +216,7 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
     touches.set(e.pointerId, pointer)
     if (touches.size > 1) return cancel()
     const intent = intentFor(e, pointer, hint)
-    if (intent.kind === 'reorder' || intent.kind === 'spread') {
+    if (intent.kind === 'reorder' || intent.kind === 'spread' || intent.kind === 'resize') {
       spreadGoal = null
       travelGoal = camera.travel
     }
@@ -240,6 +255,11 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
         y: g.start.y + (pointer.y - g.start.y) * speed }
       const slot = draggedIndex(view, intent.from, intent.grab, target, count)
       move = { from: intent.from, slot }
+    } else if (intent.kind === 'resize') {
+      const { layer, box, handle, scale } = intent
+      const delta = { x: (pointer.x - g.start.x) / scale, y: (pointer.y - g.start.y) / scale }
+      const rect = resizeRect(layer, box, handle, delta, e.shiftKey, e.altKey)
+      preview = setLayerPosition(doc, layer.id, rect)
     } else if (intent.kind === 'translate') {
       const { layer, scale, grab } = intent
       // Use the entire displacement from the press, never rounded frame deltas.

@@ -20,6 +20,7 @@ export function Help() {
           <div><dt>Fit view</dt><dd>Click the zoom percentage or press 0</dd></div>
           <div><dt>Select</dt><dd>Click an object</dd></div>
           <div><dt>Move</dt><dd>Drag a selected object in flat view. Hold Shift after starting to lock one axis.</dd></div>
+          <div><dt>Resize</dt><dd>Drag a corner to keep proportions or an edge to stretch. Shift reverses this. Alt / Option resizes from the center.</dd></div>
           <div><dt>Overlaps</dt><dd>Right-click or Alt / Option + click</dd></div>
           <div><dt>Layer spacing</dt><dd>Shift + drag left or right, or Shift + scroll</dd></div>
           <div><dt>Explore depth</dt><dd>Alt / Option + scroll while expanded</dd></div>

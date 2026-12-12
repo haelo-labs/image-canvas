@@ -1,6 +1,6 @@
 # Image Canvas
 
-A local React and TypeScript editor for layered images. Position objects in the flat composition, separate the planes and move objects through the stack.
+A local React and TypeScript editor for layered images. Position and resize objects in the flat composition, separate the planes and move objects through the stack.
 
 ## Run
 
@@ -31,6 +31,7 @@ The same navigation works at every layer spacing. Zoom is relative to the fitted
 | Select | Click the topmost visible pixel in either view. Click empty space to clear. | ↑ or ↓ to step through layers, Esc to clear |
 | Select through overlaps | Right-click for a temporary list at that pixel, or Alt / Option + click repeatedly to cycle | ↑ or ↓ in the list, Enter to choose, Esc to dismiss |
 | Move in X and Y | Select a layer in flat view, then drag its pixels. Hold Shift **after starting** the drag to lock the dominant axis. | Esc cancels the drag |
+| Resize | In flat view, drag a circular corner handle to scale proportionally, or an edge midpoint to stretch one dimension. Shift swaps these behaviors. Alt / Option resizes around the center. | Esc cancels the drag |
 | Adjust separation | Shift + drag left to expand or right to collapse. Shift + scroll or drag the layers label above the prompt for continuous adjustment. Click the label to toggle. | ← or → for steps, Shift + ← or → for full expansion or collapse |
 | Explore depth | Alt / Option + scroll while expanded. Reverse to return. | 0 also resets depth |
 | Change stacking order (Z) | Click the selected layer’s number to move one step or all the way to the front or back. In the expanded view, drag the grip down-left to bring it forward or up-right to send it back. | Shift + ↑ or ↓ in either view, or arrow keys on the focused grip |
@@ -38,7 +39,9 @@ The same navigation works at every layer spacing. Zoom is relative to the fitted
 
 On touchscreens, tap to select, drag the selected object to move it and use two fingers to pinch and pan together. Drag the layers label for spacing and the selected plane’s grip to reorder.
 
-The first click selects an object so a casual drag over an unselected image still pans. The app decides what a drag does at press time. Shift held before the press adjusts spacing. Shift held during a move constrains that move. A second touch, Esc or loss of focus cancels a preview. Single-layer images keep drag-to-pan.
+The first click selects an object so a casual drag over an unselected image still pans. The app decides what a drag does at press time. Shift held before pressing on the artwork adjusts spacing. Shift held during a move constrains that move. A second touch, Esc or loss of focus cancels a preview. A single image filling the document keeps drag-to-pan. After resizing it, drag the selected image to reposition it.
+
+The circles follow the artwork’s bounds, excluding transparent padding. They stay the same size on screen and some hide when space is tight. Zoom in to expose all eight. During a resize, the hint shows the artwork’s dimensions in document pixels. Each resize uses the original bitmap and counts as one undoable edit. Expand the stack to change depth with the separate diagonal grip.
 
 Both views use alpha masks and projected bounds to pick pixels from front to back. Transparent areas let clicks through. A selected object stays draggable through an overlap, even after moving behind an opaque layer. A click without dragging picks the frontmost visible object. The grabbed pixel stays inside the document. Parts extending past its edges are clipped and reappear when moved back.
 
@@ -88,7 +91,7 @@ The manifest declares the document size in pixels. Layers are listed **back to f
 
 ## Code map
 
-- `src/document/model.ts` defines the document and the immutable `setLayerPosition(doc, id, { x, y, z })` operation. X and Y are whole document pixels at the original layer’s top-left corner. Z is the zero-based index in the full back-to-front layer array, including hidden layers. Omit an axis to preserve its value. The on-screen counter numbers visible planes starting at 1.
+- `src/document/model.ts` defines the document and the immutable `setLayerPosition(doc, id, { x, y, width, height, z })` operation. X and Y are whole document pixels at the placed bitmap’s top-left corner. Width and height are its placed dimensions, including transparent padding. Z is the zero-based index in the full back-to-front layer array, including hidden layers. Omit a field to preserve its value. The on-screen counter numbers visible planes starting at 1.
 - The controller returned by `bindCanvas` supports `editor.position('boat', { x: 900, y: 570, z: 5 })`. It applies a single undoable edit to the active document, updates the composite, masks and spatial planes, and returns whether anything changed. Depth affects occlusion. Scale, perspective within the source image and lighting stay unchanged.
 - `src/document/manifest.ts` and `import.ts` validate and decode input. `composite.ts` draws a full-resolution flat image and derives cropped textures with alpha masks.
 - `src/canvas/camera.ts` projects parallel planes into the viewport. The same transform drives CSS rendering, inverse hit testing and depth dragging.
