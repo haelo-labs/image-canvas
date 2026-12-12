@@ -1,17 +1,14 @@
 import { surface } from '../document/composite.ts'
 import { draw } from '../document/raster.ts'
-import type { Size } from '../document/model.ts'
+import type { Rect, Size } from '../document/model.ts'
 
 export function maskSize({ width, height }: Size) {
   const ratio = Math.max(width / height, height / width)
   if (ratio > 8) throw new Error('Masks need an aspect ratio between 1:8 and 8:1.')
-  const side = Math.sqrt(width * height)
-  if (side >= 512 && side <= 2048) return { width, height }
-  // Round the short dimension inward so extreme ratios never exceed 8:1.
-  const scale = (side < 512 ? 512 : 2048) / side
-  const round = side < 512 ? Math.ceil : Math.floor
-  const short = round(Math.min(width, height) * scale)
-  const long = Math.min(round(Math.max(width, height) * scale), short * 8)
+  // An area-only cap can still exceed the 2K budget after partial tiles are
+  // counted. Bound the long edge and leave the document itself untouched.
+  const long = Math.min(2048, Math.max(width, height, Math.ceil(512 * Math.sqrt(ratio))))
+  const short = Math.ceil(long * Math.min(width, height) / Math.max(width, height))
   return width >= height ? { width: long, height: short } : { width: short, height: long }
 }
 
@@ -57,8 +54,10 @@ export function guide(base: HTMLCanvasElement, marks: HTMLCanvasElement) {
 
 // Reapply the original full-resolution coverage, including fractional edge
 // pixels. Nothing generated outside these marks can affect the composition.
-export function clip(image: ImageBitmap, mask: HTMLCanvasElement) {
-  const ctx = draw(image, mask)
+export function clip(image: ImageBitmap, mask: HTMLCanvasElement, frame?: Rect) {
+  const ctx = frame ? surface(mask.width, mask.height) : draw(image, mask)
+  // Register at request scale and crop away any protected padding in one pass.
+  if (frame) ctx.drawImage(image, -frame.x, -frame.y, frame.width, frame.height)
   ctx.globalCompositeOperation = 'destination-in'
   ctx.drawImage(mask, 0, 0)
   return ctx.canvas

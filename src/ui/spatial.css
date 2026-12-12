@@ -69,22 +69,33 @@ dialog.studio {
 .studio-pick select { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; font: inherit }
 .studio-instructions, .studio-instructions span { display: flex; align-items: center; gap: 6px }
 .studio-instructions { font-size: 12px; gap: 16px; color: #494953; text-shadow: 0 1px 5px #ffffffcc }
-.studio-photo {
+.studio-inset:not([hidden]) {
   position: absolute; top: 84px; right: var(--edge); padding: 4px; border-radius: 15px;
-  display: flex; flex-direction: column; gap: 4px; background: #fbfbfce8; box-shadow: 0 5px 25px #20203219;
+  display: flex; flex-direction: column; gap: 2px; background: #fbfbfce8; box-shadow: 0 5px 25px #20203219;
   font-size: 11px; font-weight: 510;
 }
+.studio-inset:has(.framing), .studio-inset:has(.inspecting) { padding: 0 }
+.studio-photo { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px }
 .studio-photo canvas { max-width: min(19vw,194px); max-height: min(24vh,218px); border-radius: 11px }
-.studio-photo span { display: flex; align-items: center; justify-content: center; gap: 6px; height: 23px; padding: 0 5px }
-.studio-photo.inspecting {
-  inset: 0; background: #19191cf2; border-radius: 0; color: white; z-index: 3; gap: 15px;
+.studio-photo button, .studio-reframe { gap: 5px; height: 27px; padding: 0 5px }
+.studio-photo button::after { content: ''; position: absolute; inset: 0 }
+.studio-reframe { background: #2020300b; border-radius: 11px; height: 30px; font-size: 12px }
+.studio-reframe:hover:not(:disabled) { background: #20203016 }
+.studio-photo.inspecting, .studio-photo.framing {
+  position: fixed; inset: 0; background: #19191cf2; color: white; z-index: 3; gap: 15px;
 }
 .studio-photo.inspecting canvas { max-width: 90vw; width: auto; height: 78dvh; max-height: none; object-fit: contain; border-radius: 0 }
+.studio-photo.framing { z-index: 0; padding-bottom: 36px; background: #c8c8d0 }
+.studio-photo.framing canvas { max-height: none; max-width: none; border-radius: 2px; box-shadow: 0 5px 25px #20203226; cursor: grab; outline: none }
+.studio-photo.framing canvas:active { cursor: grabbing }
+.studio-framing { z-index: 1 }
+.studio-framing button.studio-back { width: auto; padding: 0 16px }
+.studio-tools button.studio-tool-label { width: auto; padding: 0 12px; font-size: 12px }
 @media (max-width: 750px) {
   .spatial-entry span, .studio-back span, .studio-title span, .studio-done .lucide { display: none }
   .studio-top .studio-back { width: 39px; padding: 0 }
   .studio-top { grid-template-columns: auto 1fr auto; gap: 12px }
-  .studio-photo { top: 72px }
+  .studio-inset:not([hidden]) { top: 72px }
   .studio-photo canvas { max-height: 120px; max-width: 115px }
   .studio-instructions { flex-direction: column; gap: 5px }
   .studio-tools { gap: 1px; padding: 6px }

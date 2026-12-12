@@ -23,10 +23,17 @@ import {
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { surface } from '../document/composite.ts'
 import { sculpt } from './geometry.ts'
-import { constrain, type Position, type Reconstruction } from './model.ts'
+import {
+  constrain,
+  sameFraming,
+  type Framing,
+  type Placements,
+  type Position,
+  type Reconstruction,
+} from './model.ts'
 
 export function photoCamera({ focal, aspect, horizon }: Reconstruction) {
-  const camera = new PerspectiveCamera((2 * Math.atan(0.5 / focal) * 180) / Math.PI, aspect, 0.025, 100)
+  const camera = new PerspectiveCamera((2 * Math.atan(0.5 / focal) * 180) / Math.PI, aspect, 0.025, 500)
   camera.setViewOffset(aspect, 1, 0, 0.5 - horizon, aspect, 1)
   return camera
 }
@@ -55,6 +62,12 @@ export function mountScene(
   const camera = new PerspectiveCamera(38, 1, 0.02, 500)
   const locked = photoCamera(data)
   const controls = new OrbitControls(camera, canvas)
+  const finder = new OrbitControls(locked, preview)
+  finder.enabled = false
+  finder.minDistance = 0.45
+  finder.maxDistance = 250
+  finder.minPolarAngle = 0.05
+  finder.maxPolarAngle = Math.PI * 0.5
   controls.minPolarAngle = 0.05
   controls.maxPolarAngle = Math.PI * 0.494
   controls.minDistance = 0.45
@@ -65,6 +78,14 @@ export function mountScene(
   scene.add(...groups)
   const bounds = new Box3().setFromObject(scene)
   const center = bounds.getCenter(new Vector3())
+  const original: Framing = {
+    eye: { x: 0, y: 0, z: 0 },
+    target: { x: 0, y: 0, z: center.z },
+    focal: data.focal,
+    horizon: data.horizon,
+  }
+  let horizon = original.horizon
+  let composing = false
   const span = Math.max(2, bounds.getSize(new Vector3()).length())
   const floor = Math.min(-0.4, bounds.min.y)
   const ground = new Mesh(
@@ -112,8 +133,35 @@ export function mountScene(
   const controller = new AbortController()
   const options = { signal: controller.signal, capture: true }
 
-  // The navigation camera is never consulted for the thumbnail or API guide.
-  // Read just the original camera's viewport before redrawing the main view.
+  // Only an explicit camera edit changes the preview and API guide. Orbiting
+  // the workspace is independent, including after a custom view is locked.
+  function setFraming(value: Framing | null) {
+    const frame = value ?? original
+    horizon = frame.horizon
+    locked.fov = (2 * Math.atan(0.5 / frame.focal) * 180) / Math.PI
+    locked.setViewOffset(data.aspect, 1, 0, 0.5 - horizon, data.aspect, 1)
+    locked.position.copy(frame.eye)
+    finder.target.copy(frame.target)
+    finder.update()
+    dirty = true
+    invalidate()
+  }
+  function snapshot(control: OrbitControls, offset: number): Framing {
+    const point = ({ x, y, z }: Vector3) => ({ x, y, z })
+    const lens = control.object as PerspectiveCamera
+    return {
+      eye: point(lens.position),
+      target: point(control.target),
+      horizon: offset,
+      focal: 0.5 / Math.tan((lens.fov * Math.PI) / 360),
+    }
+  }
+  function framing() {
+    const current = snapshot(finder, horizon)
+    return sameFraming(current, original) ? null : current
+  }
+  setFraming(null)
+
   function capture(target: HTMLCanvasElement, edge: number) {
     const w = Math.max(1, Math.round(edge * Math.min(1, data.aspect)))
     const h = Math.max(1, Math.round(edge * Math.min(1, 1 / data.aspect)))
@@ -131,10 +179,10 @@ export function mountScene(
     frame = 0
     marker.visible = false
     if (dirty) {
-      capture(preview, Math.min(480, canvas.width, canvas.height))
+      capture(preview, composing ? 1280 : Math.min(480, canvas.width, canvas.height))
       dirty = false
     }
-    if (selected >= 0) {
+    if (selected >= 0 && groups[selected].visible) {
       const { width, depth } = data.objects[selected]
       marker.scale.set(Math.max(0.23, width * 0.75), Math.max(0.23, depth * 0.75), 1)
       marker.position.copy(groups[selected].position)
@@ -189,7 +237,10 @@ export function mountScene(
   }
   function hit(e: PointerEvent) {
     aim(e)
-    const result = ray.intersectObjects(groups, true)[0]
+    const result = ray.intersectObjects(
+      groups.filter((g) => g.visible),
+      true,
+    )[0]
     if (!result) return
     let node = result.object
     while (node.parent && node.parent !== scene) node = node.parent
@@ -271,6 +322,10 @@ export function mountScene(
   })
   observer.observe(canvas)
   controls.addEventListener('change', invalidate)
+  finder.addEventListener('change', () => {
+    dirty = true
+    invalidate()
+  })
   canvas.addEventListener('pointerdown', down, options)
   canvas.addEventListener('pointermove', motion, options)
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const)
@@ -280,21 +335,39 @@ export function mountScene(
     reset,
     guide,
     highlight,
+    framing,
+    setFraming,
+    useWorkspaceView() {
+      const frame = snapshot(controls, 0.5)
+      // Use the center crop of the workspace at the picture's aspect ratio.
+      frame.focal *= Math.max(1, data.aspect / camera.aspect)
+      setFraming(frame)
+    },
+    compose(enabled: boolean) {
+      composing = enabled
+      finder.enabled = enabled
+      resize()
+    },
     enlarge() {
       marker.visible = false
       capture(preview, 1280)
       resize()
       dirty = false
     },
-    setPositions(positions: Position[]) {
+    setPositions(positions: Placements) {
       release()
-      positions.forEach((p, i) => groups[i].position.copy(p))
+      positions.forEach((p, i) => {
+        groups[i].visible = p !== null
+        if (p) groups[i].position.copy(p)
+      })
       update()
     },
     setPan(enabled: boolean) {
       pan = enabled
       controls.mouseButtons.LEFT = pan ? MOUSE.PAN : MOUSE.ROTATE
       controls.touches.ONE = pan ? TOUCH.PAN : TOUCH.ROTATE
+      finder.mouseButtons.LEFT = controls.mouseButtons.LEFT
+      finder.touches.ONE = controls.touches.ONE
     },
     freeze(enabled: boolean) {
       frozen = enabled
@@ -306,6 +379,7 @@ export function mountScene(
       observer.disconnect()
       cancelAnimationFrame(frame)
       controls.dispose()
+      finder.dispose()
       sun.shadow.dispose()
       const seen = new Set()
       scene.traverse((node) => {

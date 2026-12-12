@@ -1,6 +1,7 @@
 // Isolated UI test fixture for cancellation, undo, redo and stale response handling.
 // Run from tests/workflow.html only. No credentials, uploads or outbound requests.
 import { surface } from '../src/document/composite.ts'
+import { bytes, dimensions } from '../src/document/raster.ts'
 import { photo } from '../src/ai/client.ts'
 import type { RequestData } from '../src/ai/protocol.ts'
 
@@ -34,13 +35,21 @@ window.fetch = async (url, init) => {
     return Response.json({ text:JSON.stringify(fixture), assets:[] })
   }
   if (request.task === 'mask') {
-    if (request.images.length!==3 || !request.prompt.includes('distanceRatio'))
+    if (request.images.length !== 3 || !/"action":"(move|remove)"/.test(request.prompt))
       throw new Error('Missing placement guide')
-    const frame = surface(720,540)
-    frame.drawImage(scene.canvas,0,0)
-    frame.fillStyle='#5845b0'
-    frame.fillRect(0,0,720,540)
-    return Response.json({ assets:[await photo(frame.canvas)], text:'' })
+    const { width, height } = dimensions(bytes(request.images[0].data))
+    if (request.images.some(image => {
+      const size = dimensions(bytes(image.data))
+      return size.width !== width || size.height !== height
+    })) throw new Error('Mismatched request frames')
+    const frame = surface(width, height)
+    frame.fillStyle = '#5845b0'
+    frame.fillRect(0, 0, width, height)
+    return Response.json({ assets: [await photo(frame.canvas)], text: '' })
+  }
+  if (request.task === 'image' && request.prompt.includes('Rephotograph')) {
+    if (request.images.length !== 2 || !request.prompt.includes('"camera":')) throw new Error('Missing camera')
+    return Response.json({ assets: [plate], text: '' })
   }
   if (request.task === 'plan')
     return Response.json({

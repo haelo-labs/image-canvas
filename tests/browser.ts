@@ -1,5 +1,5 @@
 // Dev-server-only harness. The fixture transport is confined to this test page.
-import { bytes } from '../src/document/raster.ts'
+import { bytes, dimensions } from '../src/document/raster.ts'
 import { matchLighting, artwork } from '../src/document/lighting.ts'
 import { makeEdit, type Job } from '../src/ai/edit.ts'
 import { generate, photo } from '../src/ai/client.ts'
@@ -201,6 +201,38 @@ async function run() {
     check(rendered.doc.layers[0]===source.layers[0] && pixel(340,350)===255 && pixel(256,350)===255 &&
       pixel(20,20)===0x9b && pixel(118,151)===0x0c,'both footprints update while the original and unrelated pixels survive')
     rendered.doc.layers.at(-1)!.image.close()
+    const frame = { eye: { x: 1, y: 0, z: 0 }, target: { x: 0, y: 0, z: -5 }, horizon: 0.5, focal: 1.2 }
+    fixtures.push({ text: '', assets: [await photo(changed.canvas)] })
+    const reframed = await renderSpatial(source, flat.canvas, scene, scene.objects.map(s => s.origin),
+      bg.canvas, job.signal, frame)
+    const shot = requests.at(-1)!
+    check(shot.task === 'image' && shot.images.length === 2 && shot.prompt.includes(JSON.stringify(frame)) &&
+      shot.ratio === '1:1' && reframed.doc.layers.length === 1 && reframed.doc.width === source.width &&
+      flatten(reframed.doc).getContext('2d')!.getImageData(20,20,1,1).data[0] === 255,
+      'a camera-only change sends the new viewpoint and renders the whole photo at the document aspect')
+    dispose(reframed.doc)
+
+    // A wide scene needs protected padding. Return a half-size version of
+    // the frame and make its center line easy to locate after registration.
+    const panorama = surface(2048, 256)
+    panorama.fillStyle = '#303030'
+    panorama.fillRect(0, 0, 2048, 256)
+    const wideDoc = { ...source, width: 2048, height: 256 }
+    const halfFrame = surface(1024, 256)
+    halfFrame.fillRect(0, 0, 1024, 256)
+    halfFrame.fillStyle = '#ff0000'
+    halfFrame.fillRect(0, 150, 1024, 106)
+    fixtures.push({ text: JSON.stringify(fixture), assets: [] }, { text: '', assets: [await photo(halfFrame.canvas)] })
+    const panoramaModel = await analyze(wideDoc, panorama.canvas, job.signal)
+    const cut = panoramaModel.objects.map((s, i) => i === 0 ? null : s.origin)
+    const wideEdit = await renderSpatial(wideDoc, panorama.canvas, panoramaModel, cut, panorama.canvas, job.signal)
+    const widePatch = wideEdit.doc.layers.at(-1)!.image
+    const sample = surface(2048, 256)
+    sample.drawImage(widePatch, 0, 0)
+    check(widePatch.width === 2048 && widePatch.height === 256 &&
+      sample.getImageData(1350, 168, 1, 1).data[0] === 0 && sample.getImageData(1350, 176, 1, 1).data[0] === 255 &&
+      sample.getImageData(400, 180, 1, 1).data[3] === 0, 'a scaled render loses padding and preserves registration')
+    widePatch.close()
     fixtures.push(
       { assets: [], text: '{"action":"layers","names":["Paper","Tile"]}' },
       { assets: [background, object], text: '' },
@@ -410,7 +442,7 @@ async function run() {
         'all large plates have bounded previews and projected outlines')
       fixtures.push({ text: JSON.stringify(fixture), assets: [] })
       const beforeAnalysis = requests.length
-      await analyze(large.doc, renderer.composite, job.signal)
+      const largeScene = await analyze(large.doc, renderer.composite, job.signal)
       const analysis = requests.at(-1)!
       const input = analysis.images[0]
       const preview = await createImageBitmap(new Blob([bytes(input.data)], { type: input.mimeType }))
@@ -418,6 +450,20 @@ async function run() {
         preview.width === 960 && preview.height === 1280 && renderer.composite.width === width &&
         renderer.composite.height === height, 'expanded 24 MP stack sends one compact preview with the original framing')
       preview.close()
+      const removal = largeScene.objects.map((s, i) => i === 0 ? null : s.origin)
+      const replacement = surface(1536, 2048)
+      replacement.fillStyle = '#4060ff'
+      replacement.fillRect(0, 0, 1536, 2048)
+      fixtures.push({ text: '', assets: [await photo(replacement.canvas)] })
+      const removed = await renderSpatial(large.doc, renderer.composite, largeScene, removal, opaque.canvas, job.signal)
+      const removalRequest = requests.at(-1)!
+      check(removalRequest.task === 'mask' && removalRequest.prompt.includes('"action":"remove"') &&
+        removalRequest.images.length === 3 && removalRequest.images.every(asset => {
+          const size = dimensions(bytes(asset.data))
+          return size.width === 1536 && size.height === 2048
+        }) && removed.doc.width === width && removed.doc.height === height && removed.doc.layers.length === 4,
+        '24 MP object removal sends a matching 2K image, mask and guide and retains full document dimensions')
+      removed.doc.layers.at(-1)!.image.close()
       renderer.destroy()
       host.remove()
       const reopened = await importFile(new File([await archive(large.doc)], 'layers.zip'))

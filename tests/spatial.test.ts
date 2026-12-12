@@ -11,7 +11,7 @@ import {
   reconstructPrompt,
   sceneSchema,
 } from '../src/spatial/model.ts'
-import { spatialPrompt } from '../src/spatial/render.ts'
+import { renderFrame, spatialPrompt } from '../src/spatial/render.ts'
 import { photoCamera } from '../src/spatial/viewport.ts'
 import { sculpt } from '../src/spatial/geometry.ts'
 import { fixture } from './fixtures/spatial.ts'
@@ -79,6 +79,7 @@ test('dragging changes perspective and location, constrains the shot and describ
   const p = constrain(scene, s, { ...s.origin, x: -0.7, z: s.origin.z * 2 })
   const moves = changes(scene, [p, ...origins.slice(1)])
   assert.equal(moves.length, 1)
+  assert.equal(moves[0].action, 'move')
   near(moves[0].target.height, s.box.height / 2)
   near(moves[0].target.width, s.box.width / 2)
   const prompt = spatialPrompt(moves)
@@ -147,4 +148,28 @@ test('rejects empty or malformed analysis and limits untrusted geometry', () => 
   assert.equal(model.objects[0].count, 12)
   assert.equal(model.objects[0].joints, undefined)
   assert.deepEqual(model.objects[0].parts, [])
+})
+
+test('removed objects use only their original footprint alongside moved subjects', () => {
+  const positions = [null, { ...origins[1], x: 0.1 }, ...origins.slice(2)]
+  const edits = changes(scene, positions)
+  assert.deepEqual(edits.map(e => e.action), ['remove', 'move'])
+  const prompt = spatialPrompt(edits)
+  const actions = JSON.parse(prompt.split('\n').at(-1)!)
+  assert.deepEqual(actions[0], { action: 'remove', subject: scene.objects[0].name, from: fixture.objects[0].box })
+  assert.ok(actions[1].to)
+})
+
+test('camera requests share an aligned frame and translate coordinates into padding', () => {
+  const portrait = renderFrame(photo)
+  assert.deepEqual(portrait.size, { width: 1536, height: 2048 })
+  assert.deepEqual([portrait.x, portrait.y], [0, 0])
+  for (const [width, height] of [[5712, 4284], [720, 540], [101, 800], [8192, 1024], [512, 512], [37, 37]]) {
+    const frame = renderFrame({ width, height })
+    for (const edge of [frame.width, frame.height]) assert(edge >= 512 && edge <= 2048 && edge % 32 === 0)
+    assert(frame.x >= 0 && frame.y >= 0)
+    assert(frame.x + frame.size.width <= frame.width && frame.y + frame.size.height <= frame.height)
+  }
+  const odd = renderFrame({ width: 720, height: 540 })
+  assert.deepEqual(odd.box({ x: 0, y: 0, width: 1, height: 1 }), [4, 11, 996, 989])
 })

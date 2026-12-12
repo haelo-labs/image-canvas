@@ -475,6 +475,7 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
   }
 
   function key(e: KeyboardEvent) {
+    if (e.isComposing || e.defaultPrevented) return
     if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'z') {
       e.preventDefault()
       if (gesture || touches.size) cancel()
@@ -486,6 +487,11 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
     const index = scene.layers.findIndex(l => l.id === selected)
     const gripFocused = e.target === scene.grip && index >= 0
     switch (e.key) {
+      case 'Backspace': case 'Delete':
+        if (brush || e.shiftKey || e.repeat || index < 0 || count < 2) return
+        edit({ ...doc, layers: doc.layers.filter(layer => layer.id !== selected) })
+        focus()
+        break
       case ' ': space = true; break
       case 'Escape':
         if (gesture || move) cancel()

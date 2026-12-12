@@ -8,6 +8,28 @@ export interface Position {
   y: number
   z: number
 }
+export interface Framing {
+  eye: Position
+  target: Position
+  focal: number
+  horizon: number
+}
+export function sameFraming(a: Framing | null, b: Framing | null) {
+  if (!a || !b) return a === b
+  const distance = (p: Position, q: Position) => Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z)
+  return (
+    Math.max(
+      distance(a.eye, b.eye),
+      distance(a.target, b.target),
+      Math.abs(a.focal - b.focal),
+      Math.abs(a.horizon - b.horizon),
+    ) < 1e-6
+  )
+}
+
+// Stable indices keep selections, meshes and history aligned. A removed
+// subject has no position until the deletion is undone.
+export type Placements = (Position | null)[]
 export interface Camera {
   aspect: number
   focal: number
@@ -224,12 +246,18 @@ export function constrain(camera: Camera, subject: Subject, p: Position): Positi
   return { x: clamp(p.x, -half, half), y: p.y, z }
 }
 
-export function changes(model: Reconstruction, positions: Position[]) {
-  return model.objects.flatMap((object, i) => {
-    const { x, y, z } = positions[i],
+type SpatialChange =
+  | { action: 'remove'; object: Subject }
+  | { action: 'move'; object: Subject; position: Position; target: Rect }
+
+export function changes(model: Reconstruction, positions: Placements) {
+  return model.objects.flatMap<SpatialChange>((object, i) => {
+    const position = positions[i]
+    if (position === null) return [{ action: 'remove', object }]
+    const { x, y, z } = position,
       start = object.origin
     if (Math.hypot(x - start.x, y - start.y, z - start.z) < 0.001) return []
-    return [{ object, position: positions[i], target: projectBox(model, object, positions[i]) }]
+    return [{ action: 'move', object, position, target: projectBox(model, object, position) }]
   })
 }
 

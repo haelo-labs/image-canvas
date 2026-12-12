@@ -623,3 +623,14 @@ input { accent-color:#c5bef8 }
 .shadow-settings summary::after { content:'+'; color:#b5b5bf }
 .shadow-settings[open] summary::after { content:'−' }
 .workspace:has(.marks) .flat-hover { display:none }
+
+.start-fresh { white-space: nowrap }
+@media (max-width:680px) {
+  .start-fresh span { display:none }
+}
+dialog.discard { color-scheme: dark; color: #f7f7f9; text-align: left }
+.discard div { display: flex; justify-content: flex-end; gap: 8px; margin-top: 24px }
+.discard button { background: #ffffff10; border-radius: 22px; min-height: 38px; padding: 0 15px; font-weight: 500 }
+.discard button:hover { background: #ffffff1c }
+.discard button:last-child { color: #ffc9c6; background: #ff938c18 }
+.discard button:last-child:hover { background: #ff938c28 }

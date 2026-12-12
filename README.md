@@ -39,8 +39,11 @@ Open an opaque picture and select **Spatial edit** in the top bar. This starts o
 
 - Drag empty space to orbit, Shift + drag or use the hand to pan, and scroll or pinch to zoom. Reset view returns to the overview.
 - Drag a subject across its horizontal plane. Use the object list to select obscured subjects. The left and right arrow keys move sideways, and the up and down arrows move in depth. Hold Shift for larger steps. Undo and redo work within the scene.
-- Open **Photo view** to check the original framing. The navigation camera has no effect on the output. Going back without rendering discards the moves. The analysis stays in memory for that document version until it leaves the session.
-- **Done & render** sends one paid masked edit with the picture, original-camera guide and placement data. No requests run while navigating or moving objects. The app preserves the original dimensions, clips generated pixels to the padded old and new locations, and normally adds a raster patch. At the layer or memory limit it creates a merged image. Undo restores the previous document in either case.
+- Select a subject and press **Backspace** or **Delete** to remove it. You can also use the trash button. The 3D preview updates immediately. Undo restores the subject.
+- Open **Photo view** to check the composition. By default the original camera stays fixed while you explore. Choose **Reframe** to orbit, pan and zoom the photo camera. **Use 3D view** starts from the current workspace angle, cropped to the photo’s aspect ratio. **Original** restores the initial camera. Choose **Set frame** to lock the shot or **Cancel** to keep the previous one.
+- **Done & render** sends one paid edit. With the original framing, the image, mask and camera guide share a frame up to 2,048 px per side. The editor removes padding and applies the result only around the original and new subject locations. The result is a raster patch or a merged image at the layer or memory limit.
+- A new camera angle renders the full photo as a single layer. The model estimates newly visible details from the original photo and guide. The document keeps its original dimensions. Undo restores the previous layer stack.
+- Moving, removing, framing and undoing changes work locally. Leaving with unrendered changes asks for confirmation. Scene analysis stays in memory for the unchanged document version.
 
 ## Use the composer
 
@@ -52,6 +55,8 @@ Open an opaque picture and select **Spatial edit** in the top bar. This starts o
 - **Edit locally** — With a selected layer, commands such as `move right 40px`, `resize 340x210` and `bring to front` work offline. These exact commands without references stay local even when a key is configured. Use **+** to remove a layer, add a dynamic graphic shadow or change live SVG text, font and color. The [poster fixture](tests/fixtures/poster.svg) is a small editable example.
 - **Recover a result** — If the editor cannot display a validated result, **Apply locally** and **Save ZIP** reuse it without generating again. The result stays in memory until you apply, dismiss or supersede it, or leave the session. A regular **Retry** can send a new paid request.
 - **Export** — Use the download icon for a composite PNG, the selected layer at native resolution, a layered ZIP or an SVG with live text and embedded raster artwork. ZIP is the preferred working format. Paid **2K**, **4K** and **8K** exports use direct upsampling and leave the editing document unchanged.
+
+**Start fresh** returns to the opening screen. When you have edited or generated an image, the app asks before clearing it or replacing it with another file. Choose **Keep editing** or press Escape to go back. Export a copy first to keep your work after leaving.
 
 ## Try it
 
@@ -68,6 +73,7 @@ The same navigation works at every layer spacing. Zoom is relative to the fitted
 | Fit and recenter | Click the zoom percentage | 0 |
 | Select | Click the topmost visible pixel in either view. Click empty space to clear. | ↑ or ↓ to step through layers, Esc to clear |
 | Select through overlaps | Right-click for a temporary list at that pixel, or Alt / Option + click repeatedly to cycle | ↑ or ↓ in the list, Enter to choose, Esc to dismiss |
+| Remove a layer | Select a layer and use the + menu. Keep at least one visible layer. | Backspace or Delete |
 | Move in X and Y | Select a layer in flat view, then drag its pixels. Hold Shift **after starting** the drag to lock the dominant axis. | Esc cancels the drag |
 | Resize | In flat view, drag a circular corner handle to scale proportionally, or an edge midpoint to stretch one dimension. Shift swaps these behaviors. Alt / Option resizes around the center. | Esc cancels the drag |
 | Adjust separation | Shift + drag left to expand or right to collapse. Shift + scroll or drag the layers label above the prompt for continuous adjustment. Click the label to toggle. | ← or → for steps, Shift + ← or → for full expansion or collapse |

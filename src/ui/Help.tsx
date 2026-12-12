@@ -21,6 +21,7 @@ export function Help() {
           <div><dt>Select</dt><dd>Click an object</dd></div>
           <div><dt>Move</dt><dd>Drag a selected object in flat view. Hold Shift after starting to lock one axis.</dd></div>
           <div><dt>Resize</dt><dd>Drag a corner to keep proportions or an edge to stretch. Shift reverses this. Alt / Option resizes from the center.</dd></div>
+          <div><dt>Remove</dt><dd>Backspace or Delete on a selected layer or 3D object. Keep one visible layer.</dd></div>
           <div><dt>Overlaps</dt><dd>Right-click or Alt / Option + click</dd></div>
           <div><dt>Layer spacing</dt><dd>Shift + drag left or right, or Shift + scroll</dd></div>
           <div><dt>Explore depth</dt><dd>Alt / Option + scroll while expanded</dd></div>
@@ -29,13 +30,14 @@ export function Help() {
         </dl>
         <p>Click the layers label above the prompt to expand or collapse. Drag the label for precise spacing.</p>
         <p>Spatial edit sends a smaller copy of your picture to the AI service for one paid scene analysis. The gray models approximate objects and hidden surfaces. Drag objects to move them, drag empty space to orbit, Shift + drag to pan, and scroll to zoom.</p>
-        <p>Photo view shows the original camera. Done &amp; render requests a paid image edit. Returning to the image editor discards unrendered moves.</p>
+        <p>Photo view shows the composition for your render. Choose <strong>Reframe</strong> to adjust the camera, then <strong>Set frame</strong>. Select <strong>Use 3D view</strong> to copy your current angle or <strong>Original</strong> to restore the photo camera.</p>
+        <p>Done &amp; render sends one paid edit. Reframing renders the whole photo as one layer. Undo restores the previous layers.</p>
         <p>Use ← and → for spacing, ↑ and ↓ to select, and Shift + ↑ or ↓ to reorder. Esc cancels a drag or clears selection.</p>
         <p>Use + to attach references, mark a region, point to an object or edit selected SVG text. Clear the selected layer in the prompt to target the entire scene.</p>
         <p>Describe what you want in the prompt, including any format, aspect ratio or size. You can ask for separate layers, a transparent asset or an editable SVG.</p>
         <p>Dragging, resizing and reordering stay local. Objects pick up a subtle color and light adjustment from their surroundings. Ask for a scene edit to add new shadows or reflections.</p>
         <p>AI requests send relevant images, instructions and context to an external service. Each generated layer can be billed, even if a request is cancelled.</p>
-        <p>Undo to compare the previous version and redo to restore. Export a layered ZIP before closing or replacing the document.</p>
+        <p>Undo to compare the previous version and redo to restore. Export a layered ZIP before choosing Start fresh or opening another document.</p>
       </div>
     </dialog>
   </>

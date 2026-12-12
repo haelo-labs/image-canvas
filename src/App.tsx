@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from 'react'
-import { Box, Layers, LoaderCircle, Scan, X, Undo2, Redo2, Check, Sparkles } from 'lucide-react'
+import { Box, FilePlus2, Layers, LoaderCircle, Scan, X, Undo2, Redo2, Check, Sparkles } from 'lucide-react'
 import { dispose, importFile, type ImportedDocument } from './document/import.ts'
 import type { ImageDocument } from './document/model.ts'
 import { createRenderer, prepare } from './canvas/renderer.ts'
@@ -13,6 +13,7 @@ import { archive, download, exportFile } from './document/export.ts'
 import { changeText } from './document/svg.ts'
 import { Export } from './ui/Export.tsx'
 import { Prompt, type Mark } from './ui/Prompt.tsx'
+import { DiscardDialog } from './ui/DiscardDialog.tsx'
 import { Help } from './ui/Help.tsx'
 import { LayerPicker } from './ui/LayerPicker.tsx'
 import { LayerOrder } from './ui/LayerOrder.tsx'
@@ -29,6 +30,7 @@ type Session = {
   original?: ImportedDocument['original']
   generation: string
   generated: boolean
+  edited?: boolean
   reveal: boolean
   assets?: ReturnType<typeof prepare>
 }
@@ -109,6 +111,7 @@ export default function App() {
   const [progress, setProgress] = useState('')
   const [done, setDone] = useState('')
   const [before, setBefore] = useState(false)
+  const [pendingReset, setPendingReset] = useState<'fresh' | File | null>(null)
   const [spatial, setSpatial] = useState(false)
   const [mark, setMark] = useState<Mark>()
   const [brush, setBrush] = useState({ radius: 18, erase: false })
@@ -159,6 +162,7 @@ export default function App() {
       renderer,
       session.document,
       (next) => {
+        session.edited = true
         session.document = next
         cancel()
         setMark(undefined)
@@ -200,7 +204,15 @@ export default function App() {
 
   useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (spatial) return
+      if (spatial || pendingReset) return
+      if (
+        (e.key === 'Backspace' || e.key === 'Delete') &&
+        (active.current || busy || pendingResult.current) &&
+        hostRef.current?.contains(e.target as Node)
+      ) {
+        e.preventDefault()
+        return
+      }
       if (e.key === 'Escape' && mark) {
         markArea()
         return
@@ -351,7 +363,15 @@ export default function App() {
       }
     })
   }
-  function close() {
+  function requestReset(next: 'fresh' | File) {
+    if (busy) return
+    if (session && (session.generated || session.edited || mark || active.current || pendingResult.current))
+      setPendingReset(next)
+    else resetDocument(next)
+  }
+  function resetDocument(next: 'fresh' | File) {
+    setPendingReset(null)
+    if (next !== 'fresh') return void load(next)
     cancel()
     setMark(undefined)
     setBlank(false)
@@ -398,7 +418,7 @@ export default function App() {
   }
 
   function enter(e: DragEvent) {
-    if (spatial) return
+    if (spatial || pendingReset) return
     if (!e.dataTransfer.types.includes('Files')) return
     e.preventDefault()
     depth.current++
@@ -406,14 +426,14 @@ export default function App() {
   }
   function drop(e: DragEvent) {
     e.preventDefault()
-    if (spatial) return
+    if (spatial || pendingReset) return
     depth.current = 0
     setDragging(false)
     if (e.dataTransfer.files.length !== 1) {
       setError('Drop one image or a single layered ZIP.')
       return
     }
-    void load(e.dataTransfer.files[0])
+    requestReset(e.dataTransfer.files[0])
   }
 
   return (
@@ -436,7 +456,7 @@ export default function App() {
         accept={accept}
         onChange={(e) => {
           const file = e.target.files?.[0]
-          if (file) void load(file)
+          if (file) requestReset(file)
           e.target.value = ''
         }}
       />
@@ -501,8 +521,14 @@ export default function App() {
               </button>
               <Export doc={sessionDoc} original={session?.original} layer={layer} run={save} ready={ready} busy={running} />
               <Help />
-              <button className="icon" title="Close image" aria-label="Close image" onClick={close}>
-                <X size={20} />
+              <button
+                className="fit start-fresh"
+                title="Start fresh"
+                aria-label="Start fresh"
+                onClick={() => requestReset('fresh')}
+                disabled={busy}
+              >
+                <FilePlus2 size={16} /> <span>Start fresh</span>
               </button>
             </>
           ) : (
@@ -648,6 +674,13 @@ export default function App() {
         />
       </div>
       {picker && <LayerPicker picker={picker} choose={(id) => controller.current?.select(id)} />}
+      {pendingReset && (
+        <DiscardDialog
+          action={pendingReset === 'fresh' ? 'fresh' : 'replace'}
+          cancel={() => setPendingReset(null)}
+          discard={() => resetDocument(pendingReset)}
+        />
+      )}
       {spatial && sessionDoc && controller.current && (
         <SpatialEditor doc={sessionDoc} source={controller.current.composite}
           close={() => setSpatial(false)}
