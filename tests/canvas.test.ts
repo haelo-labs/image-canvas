@@ -1,0 +1,105 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { changeOpening, cssMatrix, draggedIndex, initialCamera, layout, project, unproject, zoomAt } from '../src/canvas/camera.ts'
+import { pick, previewIndex, type HitPlane } from '../src/canvas/selection.ts'
+import type { Point } from '../src/document/model.ts'
+
+const doc = { width: 1920, height: 1200 }
+const size = { width: 1280, height: 512 }
+const point = { x: 1237, y: 352 }
+function near(a: number, b: number) {
+  assert.ok(Math.abs(a - b) < 1e-6, `${a} != ${b}`)
+}
+function same(p: Point, q: Point) { near(p.x, q.x); near(p.y, q.y) }
+
+test('all layers coincide exactly when flat, preserving scale and center', () => {
+  const view = layout(doc, size, initialCamera(), 9)
+  assert.deepEqual(view.plane(8), view.plane(0))
+  const m = view.plane(3)
+  same(project(m, 960, 600), { x: 640, y: 256 })
+  near(m.g, 0)
+  near(m.h, 0)
+  near(m.a, m.e)
+  assert.ok(project(m, 0, 0).y >= 0)
+})
+
+test('partial drags stay at their amount, reverse, and vary spacing proportionally', () => {
+  const camera = initialCamera()
+  changeOpening(camera, 100, size.width)
+  const opening = camera.open
+  const gap = layout(doc, size, camera, 9).spacing
+  changeOpening(camera, 100, size.width)
+  near(camera.open, 2 * opening)
+  near(layout(doc, size, camera, 9).spacing, gap * 2)
+  changeOpening(camera, -100, size.width)
+  near(camera.open, opening)
+  camera.travel = 2
+  changeOpening(camera, -500, size.width)
+  assert.deepEqual(camera, initialCamera())
+})
+
+test('picking inverts CSS perspective including cropped plane offsets at every depth', () => {
+  for (const viewport of [size, { width: 390, height: 600 }]) {
+    for (const open of [.01, .5, 1]) {
+      const view = layout(doc, viewport, { ...initialCamera(), open, travel: -2.7, zoom: 2.4 }, 9)
+      for (const index of [0, 3.125, 8]) {
+        const m = view.plane(index)
+        const rect = { ...doc, x: 520, y: 130 }
+        const data = cssMatrix(m, rect).slice(9, -1).split(',').map(Number)
+        const x = point.x - rect.x, y = point.y - rect.y
+        const w = data[3] * x + data[7] * y + data[15]
+        const screen = { x: (data[0] * x + data[4] * y + data[12]) / w,
+          y: (data[1] * x + data[5] * y + data[13]) / w }
+        same(unproject(m, screen), point)
+      }
+    }
+  }
+})
+
+test('zoom preserves the pointer focal point in both modes and respects limits', () => {
+  for (const open of [0, .35, 1]) {
+    const camera = { ...initialCamera(), open, x: -11, y: 15 }
+    const position = () => project(layout(doc, size, camera, 8).plane(4), point.x, point.y)
+    const focal = position()
+    zoomAt(camera, 2.5, focal, size)
+    same(position(), focal)
+    zoomAt(camera, 10, focal, size)
+    assert.equal(camera.zoom, 8)
+    same(position(), focal)
+    zoomAt(camera, 0.001, focal, size)
+    assert.equal(camera.zoom, .15)
+    same(position(), focal)
+  }
+})
+
+test('depth drag retains the exact grab point, even when zoomed and traveling', () => {
+  const view = layout(doc, size, { ...initialCamera(), open: .79, zoom: 1.67, travel: 1.4 }, 9)
+  const start = project(view.plane(2), point.x, point.y)
+  for (const slot of [0, 1.1, 2, 4.82, 8]) {
+    const pointer = project(view.plane(slot), point.x, point.y)
+    if (slot > 2) assert.ok(pointer.x < start.x && pointer.y > start.y)
+    near(draggedIndex(view, 2, point, pointer, 9), slot)
+  }
+})
+
+test('neighbors move only after crossing the half-slot threshold', () => {
+  const preview = (from: number, slot: number) => [0, 1, 2, 3].map(i => previewIndex(i, { from, slot }))
+  assert.deepEqual(preview(1, 1.49), [0, 1.49, 2, 3])
+  assert.deepEqual(preview(1, 2.65), [0, 2.65, 1, 2])
+  assert.deepEqual(preview(3, .15), [1, 2, 3, .15])
+})
+
+test('transparent pixels and passed planes let clicks through to the next layer', () => {
+  const projection = layout(doc, size, initialCamera(), 2).plane(0)
+  const plane = (id: string, alpha: number[]) => ({
+    texture: { layer: { id }, x: 30, y: 40, width: 2, height: 1, alpha: Uint8Array.from(alpha) },
+    projection, opacity: 1,
+  } as HitPlane)
+  const front = plane('front', [0, 255]), back = plane('back', [255, 255])
+  const hit = (x: number) => pick([back, front], project(projection, x, 40.5))?.id
+  assert.equal(hit(30.5), 'back')
+  assert.equal(hit(31.5), 'front')
+  assert.equal(hit(32.5), undefined)
+  front.opacity = 0
+  assert.equal(hit(31.5), 'back')
+})
