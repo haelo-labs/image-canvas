@@ -54,12 +54,12 @@ A photo stays on one layer by default when you paint, insert, remove or extend i
 
 ## Spatial edit
 
-Open an opaque image and choose **Spatial edit**. Neon estimates the camera, poses and geometry while Nano Banana 3 generates a depth map. The scene is an estimate from one picture. Hidden surfaces and distances can differ from the original.
+Open an opaque image and choose **Spatial edit**. Neon estimates the camera, poses and physical relationships while Nano Banana 3 generates a depth map. The browser fits the clay shapes to the view and checks the depth and contact points. For an unchanged original JPEG or TIFF, a local lens estimate can help set perspective. Only the rendered preview goes to analysis. The scene is an estimate from one picture. Hidden surfaces and distances can differ from the original.
 
 1. **Explore** — Drag empty space to orbit, Shift + drag to pan, and scroll or pinch to zoom. The preview shows the photo camera. Exploring leaves that camera fixed.
-2. **Move a subject** — Drag it across its horizontal plane or select it from the object list. Use ← and → to move sideways and ↑ and ↓ for depth. Hold Shift for larger steps. Backspace or Delete removes the subject. Undo restores it.
+2. **Move a subject** — Drag it across its horizontal plane or select it from the object list. Use ← and → to move sideways and ↑ and ↓ for depth. Hold Shift for larger steps. At release, a subject can settle onto a nearby compatible surface. Hold Option or Alt at release or during an arrow step to keep its height. Select walls, floors and ceilings from the list before dragging. Backspace or Delete removes the subject. Undo restores it.
 3. **Change the shot** — Choose **Reframe** to control the photo camera. Use the arrow keys for 1° steps or Shift + arrows for 5°. **Use 3D view** copies the current workspace angle. **Original** restores the starting camera. Choose **Set frame** to save the shot.
-4. **Render** — Choose **Done & render**. With the camera fixed, the editor masks the affected regions. A changed camera uses the current picture and the saved gray preview to generate a new 2K view. **Stop** returns to the 3D editor with your placements intact.
+4. **Render** — Choose **Done & render**. With the camera fixed, the editor masks the old and new visible outlines and nearby shadow areas. If the entire edit is hidden, move the subject into view or reframe. A changed camera uses the current picture and the saved gray preview to generate a new 2K view. **Stop** returns to the 3D editor with your placements intact.
 
 You can also type `Reframe the photo as if taken from the left edge` directly on the canvas. Check the background perspective as well as the subject. A generated view can differ from the guide.
 
@@ -165,5 +165,5 @@ See the [technical notes](../CAPABILITIES.md) for request formats, limits, and l
 - `src/App.tsx` and `src/ui/` provide the drop target, prompt and controls. The app respects reduced-motion preferences.
 
 - `src/ai/` handles structured intent, scene context, masks, request preparation and validation of returned artwork. `server/gemini.ts` builds requests for the supported models and filters responses.
-- `src/spatial/` validates the estimated scene, builds editable solids, saves the framing camera and prepares full-scene references or masked edits.
+- [Spatial reconstruction](spatial-reconstruction.md) in `src/spatial/` validates observations, fits editable meshes, saves the framing camera and prepares full-scene references or masked edits.
 - `src/document/svg.ts`, `shadow.ts` and `export.ts` implement local graphics, anchored shadow rendering and serialization.

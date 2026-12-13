@@ -18,7 +18,6 @@ import {
   remove,
   simpleSeparation,
 } from './intent.ts'
-import { renderView } from '../spatial/render.ts'
 import { clip, guide, maskPair, maskSize } from './masks.ts'
 import { parsePlan, type Asset, type Photo, type Plan, type RequestData, type Task } from './protocol.ts'
 
@@ -172,6 +171,7 @@ export async function makeEdit(job: Job): Promise<Change> {
     if (doc && base && action === 'reframe') {
       job.preview?.()
       status('Rendering the new viewpoint…')
+      const { renderView } = await import('../spatial/render.ts')
       const result = await renderView(doc, base, prompt, signal, references)
       return { ...result, doc: context(result.doc, prompt, plan) }
     }

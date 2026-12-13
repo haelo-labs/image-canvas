@@ -10,7 +10,6 @@ import {
   MOUSE,
   PCFShadowMap,
   PerspectiveCamera,
-  Plane,
   PlaneGeometry,
   Raycaster,
   RingGeometry,
@@ -23,6 +22,10 @@ import {
 export { loadingScene } from './loading.ts'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { surface } from '../document/composite.ts'
+import { lens, setLens } from './lens.ts'
+import { groundDrag } from './motion.ts'
+import { groundLevel } from './support.ts'
+import { proxy, dimensionsOf, releaseProxies } from './projection.ts'
 import { sculptScene } from './geometry.ts'
 import {
   constrain,
@@ -33,10 +36,32 @@ import {
   type Reconstruction,
 } from './model.ts'
 
-export function photoCamera({ focal, aspect, horizon }: Reconstruction) {
-  const camera = new PerspectiveCamera((2 * Math.atan(0.5 / focal) * 180) / Math.PI, aspect, 0.025, 500)
-  camera.setViewOffset(aspect, 1, 0, 0.5 - horizon, aspect, 1)
-  return camera
+export function photoCamera(data: Reconstruction) {
+  return lens({ ...data.original, focal: data.focal, horizon: data.horizon }, data.aspect).camera
+}
+
+function subjectBounds(data: Reconstruction, groups: ReturnType<typeof sculptScene>[number]['group'][]) {
+  const important = data.objects.flatMap((s, i) => {
+    if (
+      s.kind === 'terrain' ||
+      ['background', 'distant', 'sky'].includes(s.observation?.role ?? '') ||
+      s.observation?.visibility === 'inferred'
+    )
+      return []
+    return [{ i, s, area: s.box.width * s.box.height }]
+  })
+  const focus = Math.hypot(data.original.target.y, data.original.target.z)
+  const bounds = new Box3()
+  for (const { i, s, area } of important) {
+    if (
+      important.length > 1 &&
+      (Math.abs(s.origin.z) > 2.5 * focus || Math.max(s.depth, s.width, s.height) > 3 * focus || area < 0.0004)
+    )
+      continue
+    bounds.expandByObject(groups[i], true)
+  }
+  if (bounds.isEmpty()) groups.forEach((g) => bounds.expandByObject(g, true))
+  return bounds
 }
 
 export function createStudio(canvas: HTMLCanvasElement) {
@@ -55,7 +80,7 @@ export function mountScene(
   data: Reconstruction,
   preview: HTMLCanvasElement,
   select: (index: number) => void,
-  commit: (index: number, position: Position) => void,
+  commit: (index: number, position: Position, free?: boolean) => void,
   reportAngle: (angle: string) => void,
 ) {
   const canvas = renderer.domElement
@@ -69,22 +94,44 @@ export function mountScene(
   finder.minDistance = 0.3
   finder.maxDistance = 250
   finder.minPolarAngle = 0.05
-  finder.maxPolarAngle = Math.PI * 0.5
+  finder.maxPolarAngle = Math.PI - 0.05
   controls.minPolarAngle = 0.05
   controls.maxPolarAngle = Math.PI * 0.494
   controls.minDistance = 0.45
   controls.maxDistance = 250
   controls.zoomToCursor = true
+  const began = performance.now()
   const models = sculptScene(data.objects)
+  if (import.meta.env?.DEV) {
+    let meshes = 0,
+      triangles = 0
+    for (const { full, proxy } of models)
+      (full ?? proxy).traverse((node) => {
+        if (!(node instanceof Mesh)) return
+        meshes++
+        triangles += (node.geometry.index ?? node.geometry.attributes.position).count / 3
+      })
+    console.debug('[spatial geometry]', { ms: performance.now() - began, meshes, triangles })
+  }
   const groups = models.map((m) => m.group)
   scene.add(...groups)
-  const bounds = new Box3().setFromObject(scene)
+  const bounds = subjectBounds(data, groups)
   const center = bounds.getCenter(new Vector3())
   const original = data.original
-  let horizon = original.horizon
+  let activeFrame = original
+  const previewCamera = photoCamera(data)
   let composing = false
   const span = Math.max(2, bounds.getSize(new Vector3()).length())
-  const floor = Math.min(-0.4, bounds.min.y)
+  const level = groundLevel(data.objects, data.relations ?? [])
+  const editableBases = data.objects
+    .filter(
+      (s) =>
+        !['terrain', 'tree', 'conifer', 'ceiling', 'window', 'fence'].includes(s.kind) &&
+        s.observation?.role !== 'background',
+    )
+    .map((s) => s.origin.y)
+  // A shared ground estimate must not cut off a lower, independent group.
+  const floor = editableBases.length ? Math.min(level ?? Infinity, ...editableBases) : (level ?? bounds.min.y)
   const ground = new Mesh(
     new PlaneGeometry(400, 400),
     new MeshStandardMaterial({
@@ -125,7 +172,14 @@ export function mountScene(
     frame = 0,
     dirty = true,
     frozen = false
-  let drag: { id: number; index: number; plane: Plane; offset: Vector3; original: Vector3 } | null = null
+  let drag: {
+    id: number
+    index: number
+    x: number
+    y: number
+    original: Vector3
+    move: ReturnType<typeof groundDrag>
+  } | null = null
   const ray = new Raycaster()
   const controller = new AbortController()
   const options = { signal: controller.signal, capture: true }
@@ -134,10 +188,10 @@ export function mountScene(
   // the workspace is independent, including after a custom view is locked.
   function setFraming(value: Framing | null) {
     const frame = value ?? original
-    horizon = frame.horizon
-    locked.fov = (2 * Math.atan(0.5 / frame.focal) * 180) / Math.PI
-    locked.setViewOffset(data.aspect, 1, 0, 0.5 - horizon, data.aspect, 1)
-    locked.position.copy(frame.eye)
+    activeFrame = frame
+    // OrbitControls assumes world-up. Restore optical roll on the separate
+    // capture lens after each update, including on the very first frame.
+    setLens(locked, frame, data.aspect)
     finder.target.copy(frame.target)
     finder.update()
     dirty = true
@@ -150,16 +204,22 @@ export function mountScene(
       eye: point(lens.position),
       target: point(control.target),
       horizon: offset,
+      roll: control === finder ? activeFrame.roll : 0,
+      principalX: control === finder ? activeFrame.principalX : 0.5,
       focal: 0.5 / Math.tan((lens.fov * Math.PI) / 360),
     }
   }
   function framing() {
-    const current = snapshot(finder, horizon)
+    const current = snapshot(finder, activeFrame.horizon)
     return sameFraming(current, original) ? null : current
   }
   setFraming(null)
 
-  function capture(target: HTMLCanvasElement, edge: number, lens = locked) {
+  function capture(
+    target: HTMLCanvasElement,
+    edge: number,
+    lens = setLens(previewCamera, snapshot(finder, activeFrame.horizon), data.aspect),
+  ) {
     const w = Math.max(1, Math.round(edge * Math.min(1, data.aspect)))
     const h = Math.max(1, Math.round(edge * Math.min(1, 1 / data.aspect)))
     target.width = w
@@ -192,15 +252,17 @@ export function mountScene(
         const side = degrees(finder.getAzimuthalAngle())
         const height = degrees(Math.PI / 2 - finder.getPolarAngle())
         const orbit = side ? Math.abs(side) + '° ' + (side < 0 ? 'left' : 'right') : '0°'
-        reportAngle(orbit + ' · ' + (height ? height + '° above' : 'Level'))
+        reportAngle(orbit + ' · ' + (height ? Math.abs(height) + (height > 0 ? '° above' : '° below') : 'Level'))
       }
       dirty = false
     }
     if (composing) return
     if (selected >= 0 && groups[selected].visible) {
-      const { width, depth } = data.objects[selected]
+      const { width, depth } = dimensionsOf(data.objects[selected])
       marker.scale.set(Math.max(0.23, width * 0.75), Math.max(0.23, depth * 0.75), 1)
       marker.position.copy(groups[selected].position)
+      const base = proxy(data.objects[selected]).anchors.base
+      if (base) marker.position.add(new Vector3().copy(base))
       marker.position.y += 0.009
       marker.visible = true
     }
@@ -277,11 +339,14 @@ export function mountScene(
     if (!result) return
     let node = result.object
     while (node.parent && node.parent !== scene) node = node.parent
-    return { index: groups.indexOf(node as (typeof groups)[number]), point: result.point }
+    const index = groups.indexOf(node as (typeof groups)[number])
+    if (index < 0 || (index !== selected && ['wall', 'floor', 'ceiling'].includes(data.objects[index].kind)))
+      return
+    return { index, point: result.point }
   }
   function down(e: PointerEvent) {
     if (frozen || drag) return e.stopImmediatePropagation()
-    if (pan || !e.isPrimary || e.button !== 0 || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return
+    if (pan || !e.isPrimary || e.button !== 0 || e.shiftKey || e.ctrlKey || e.metaKey) return
     const touch = hit(e)
     if (!touch || touch.index < 0) return
     e.stopImmediatePropagation()
@@ -292,8 +357,9 @@ export function mountScene(
       id: e.pointerId,
       index: touch.index,
       original,
-      plane: new Plane(new Vector3(0, 1, 0), -touch.point.y),
-      offset: original.clone().sub(touch.point),
+      x: e.clientX,
+      y: e.clientY,
+      move: groundDrag(camera, canvas.getBoundingClientRect().height, touch.point, original),
     }
     controls.enabled = false
     canvas.style.cursor = 'grabbing'
@@ -307,12 +373,8 @@ export function mountScene(
       return
     }
     if (e.pointerId !== drag.id) return
-    aim(e)
-    const p = ray.ray.intersectPlane(drag.plane, new Vector3())
-    if (!p) return
-    p.add(drag.offset)
-    p.y = drag.original.y
-    groups[drag.index].position.copy(constrain(data, data.objects[drag.index], p))
+    const p = drag.move(e.clientX - drag.x, e.clientY - drag.y)
+    groups[drag.index].position.copy(constrain(data, data.objects[drag.index], p, drag.original, activeFrame))
     interact()
     update()
   }
@@ -322,7 +384,8 @@ export function mountScene(
     drag = null
     controls.enabled = !frozen
     const p = groups[index].position
-    if (e?.type === 'pointerup' && p.distanceTo(original) > 0.001) commit(index, { x: p.x, y: p.y, z: p.z })
+    if (e?.type === 'pointerup' && p.distanceTo(original) > 0.001)
+      commit(index, { x: p.x, y: p.y, z: p.z }, e.altKey)
     else p.copy(original)
     if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id)
     canvas.style.cursor = 'grab'
@@ -330,7 +393,9 @@ export function mountScene(
   }
   function highlight(index: number) {
     selected = index
-    models.forEach(({ materials }, i) => materials.forEach((m) => m.emissive.setHex(i === selected ? 0x48328b : 0)))
+    models.forEach(({ materials }, i) =>
+      materials.forEach((m) => m.emissive.setHex(i === selected ? 0x48328b : 0)),
+    )
     update()
   }
   function guides(includeOriginal: boolean) {
@@ -437,6 +502,7 @@ export function mountScene(
       cancelAnimationFrame(frame)
       controls.dispose()
       finder.dispose()
+      releaseProxies(data.objects)
       sun.shadow.dispose()
       const seen = new Set()
       scene.traverse((node) => {

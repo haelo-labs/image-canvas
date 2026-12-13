@@ -4,6 +4,7 @@ import { Mesh, Vector3 } from 'three'
 import { metres, refineScene } from '../src/spatial/depth.ts'
 import { constrain, frameBox, projectBox, reconstruct } from '../src/spatial/model.ts'
 import { sculptScene } from '../src/spatial/geometry.ts'
+import { initialRectangle } from './fixtures/measurement.ts'
 import { fixture } from './fixtures/spatial.ts'
 
 const photo = { width: 4284, height: 5712 }
@@ -13,7 +14,7 @@ test('reconstruction uses one consistent scale, explicit focus and measured dept
   assert.equal(scene.original.target.z, -fixture.focusCm / 100)
   for (const [i, s] of scene.objects.entries()) {
     assert.equal(s.origin.z, -objects[i].depthCm / 100)
-    assert.deepEqual(frameBox(projectBox(scene, s, s.origin)), objects[i].box)
+    assert.deepEqual(frameBox(initialRectangle(scene, s, s.origin)), objects[i].box)
   }
   const far = scene.objects.at(-1)!
   assert.equal(constrain(scene, far, { ...far.origin, x: 0 }).z, far.origin.z)
@@ -113,7 +114,9 @@ test('depth refines near and far anchors without changing the registered camera 
   assert.equal(layout.objects[0].origin.z, -4)
   assert.ok(refined.objects[0].origin.z > -4 && refined.objects[1].origin.z < -7)
   for (const [i, s] of refined.objects.entries()) {
-    assert.deepEqual(frameBox(projectBox(refined, s, s.origin)), frameBox(layout.objects[i].box))
+    assert.deepEqual(frameBox(initialRectangle(refined, s, s.origin)), frameBox(layout.objects[i].box))
+    const original = layout.objects[i]
+    assert.deepEqual(frameBox(projectBox(refined, s, s.origin)), frameBox(projectBox(layout, original, original.origin)))
     assert.equal(s.yaw, layout.objects[i].yaw)
     assert.ok(Math.abs(s.height / s.width - layout.objects[i].height / layout.objects[i].width) < 1e-8)
   }

@@ -11,6 +11,8 @@ import { dispose, importFile } from '../src/document/import.ts'
 import { createRenderer, prepare } from '../src/canvas/renderer.ts'
 import { initialCamera } from '../src/canvas/camera.ts'
 import { analyze, renderSpatial, retainedBackground } from '../src/spatial/render.ts'
+import { editRegion, matchLayers } from '../src/spatial/silhouette.ts'
+import { fitScene } from '../src/spatial/fit.ts'
 import { frameBox, projectBox, reconstruct, shotProjection } from '../src/spatial/model.ts'
 import { fixture, paintDepth } from './fixtures/spatial.ts'
 import { openPhoto } from '../src/document/photo.ts'
@@ -238,6 +240,35 @@ async function run() {
     try { await renderSpatial(source,flat.canvas,scene,positions,{after:bg.canvas},job.signal) }
     catch { unchanged=true }
     check(unchanged && requests.length===calls+1,'unchanged placement never submits an image request')
+    {
+      const orb = { name:'Orb', kind:'sphere', box:[200,200,800,800], depthCm:600, thickness:100 }
+      const shield = { ...orb, name:'Foreground', box:[350,350,650,650], depthCm:250 }
+      const layout = (objects: typeof orb[]) =>
+        fitScene(reconstruct(JSON.stringify({ horizon:500, focal:1000, objects }), source))
+      const overlapping = layout([orb, shield])
+      const marks = editRegion(source, overlapping, [null, overlapping.objects[1].origin])
+      const alpha = (x:number,y:number) => marks.getContext('2d')!.getImageData(x,y,1,1).data[3]
+      check(alpha(256,256) === 0 && alpha(256,130) === 255 && !alpha(115,115),
+        'silhouette mask leaves a stationary foreground subject and unrelated box corners untouched')
+      const hidden = layout([orb, {...shield,box:[100,100,900,900]}])
+      let blocked = false
+      try {
+        await renderSpatial(source,flat.canvas,hidden,[null,hidden.objects[1].origin],{after:bg.canvas},job.signal)
+      } catch (e) { blocked = e instanceof Error && e.message.includes('hidden') }
+      check(blocked && requests.length===calls+1,'a fully hidden removal is caught before any paid request')
+      const plate = surface(512,512)
+      plate.beginPath()
+      plate.arc(265,256,154,0,Math.PI*2)
+      plate.fill()
+      const image = await createImageBitmap(plate.canvas)
+      const layers = [...source.layers,{...source.layers[0],id:'object',image}]
+      const single = layout([orb])
+      const matched = matchLayers({...source,layers},single)
+      check(matched.silhouettes && matched.objects[0].origin.x > single.objects[0].origin.x &&
+        matched.objects[0].box === single.objects[0].box && !matchLayers({...source,layers},hidden).silhouettes,
+        'isolated layer alpha refines a matching silhouette and rejects an ambiguous occluded match')
+      image.close()
+    }
     const changed = surface(512,512)
     changed.fillStyle='#ff0000'
     changed.fillRect(0,0,512,512)
@@ -298,7 +329,9 @@ async function run() {
     const again = await analyze(other, flat.canvas, job.signal)
     check(again === dense && requests.length===analysisCount+1 && dense.depthSource === 'map' &&
       dense.objects[0].origin.z > scene.objects[0].origin.z &&
-      dense.objects.every((o, i) => frameBox(projectBox(dense,o,o.origin)).join() === fixture.objects[i].box.join()),
+      dense.objects.every((o, i) => frameBox(o.box).join() === fixture.objects[i].box.join() &&
+        (o.kind === 'terrain' || frameBox(projectBox(dense,o,o.origin)).join() ===
+         frameBox(projectBox(scene,scene.objects[i],scene.objects[i].origin)).join())),
       'cached depth refinement changes placement without shifting the original subject boxes')
     fixtures.push({ text: JSON.stringify(fixture),assets:[{mimeType:'image/png', data:'AAAA'}] })
     const damaged = await analyze({ ...source }, flat.canvas, job.signal)

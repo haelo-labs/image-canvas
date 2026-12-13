@@ -1,5 +1,6 @@
 import { MAX_PIXELS, MAX_SIDE, checkSize } from './manifest.ts'
 import type { Size } from './model.ts'
+import { readOptics, rememberOptics } from './optics.ts'
 import { draw } from './raster.ts'
 
 export type OriginalPhoto = Size & { file: File }
@@ -61,6 +62,9 @@ async function bitmap(file: Blob, source: HTMLImageElement, size: Size) {
 export async function openPhoto(file: File, edge = MAX_SIDE) {
   const type = rasterType(new Uint8Array(await file.slice(0, 64).arrayBuffer()))
   const blob = file.type === type ? file : file.slice(0, file.size, type)
+  const optics = type === 'image/jpeg' || type === 'image/tiff'
+    ? await file.slice(0, 512 * 1024).arrayBuffer().then(readOptics).catch(() => undefined)
+    : undefined
   const source = new Image()
   const url = URL.createObjectURL(blob)
   try {
@@ -81,6 +85,7 @@ export async function openPhoto(file: File, edge = MAX_SIDE) {
         throw new Error('This browser couldn’t decode the photo. Try a JPEG or PNG copy.')
       image = await bitmap(blob, source, smaller)
     }
+    rememberOptics(image, { width, height }, optics)
     return { image, original: { file, width, height } }
   } finally {
     source.removeAttribute('src')

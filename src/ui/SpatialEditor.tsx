@@ -28,6 +28,8 @@ import {
   type Position,
   type Reconstruction,
 } from '../spatial/model.ts'
+import { settle } from '../spatial/support.ts'
+import { lens } from '../spatial/lens.ts'
 import { analyze, analyzed, renderSpatial } from '../spatial/render.ts'
 import type { mountScene, createStudio } from '../spatial/viewport.ts'
 import './spatial.css'
@@ -67,6 +69,7 @@ export function SpatialEditor({ doc, source, close, apply }: Props) {
   const [error, setError] = useState('')
   const { past, present, future } = history
   const { positions, framing } = present
+  const remaining = positions.filter(Boolean).length
   const subject = positions[selected] ? model?.objects[selected] : undefined
   const changed = !!framing || !!(model && changes(model, positions).length)
 
@@ -78,12 +81,13 @@ export function SpatialEditor({ doc, source, close, apply }: Props) {
       return { past: [...state.past.slice(-99), state.present], present: next, future: [] }
     })
   }
-  function place(index: number, position: Position | null) {
+  function place(index: number, position: Position | null, free = false, scene = model) {
     update((current) => {
       const p = current.positions[index]
       if (!p || (position && Math.hypot(position.x - p.x, position.y - p.y, position.z - p.z) < 0.001))
         return current
-      return { ...current, positions: current.positions.map((p, i) => (i === index ? position : p)) }
+      const next = position && scene && !free ? settle(scene, current.positions, index, position) : position
+      return { ...current, positions: current.positions.map((p, i) => (i === index ? next : p)) }
     })
   }
   function removeSubject() {
@@ -133,7 +137,7 @@ export function SpatialEditor({ doc, source, close, apply }: Props) {
         finishLoading = undefined
       })
       job.signal.throwIfAborted()
-      view.current = mountScene(renderer, data, preview.current!, select, place, setAngle)
+      view.current = mountScene(renderer, data, preview.current!, select, (i,p,free) => place(i,p,free,data), setAngle)
       setHistory({ past: [], present: { positions: data.objects.map((s) => s.origin), framing: null }, future: [] })
       setModel(data)
       canvas.current?.focus({ preventScroll: true })
@@ -199,10 +203,14 @@ export function SpatialEditor({ doc, source, close, apply }: Props) {
     if (!subject || !model || !e.key.startsWith('Arrow')) return
     e.preventDefault()
     const p = positions[selected]!
-    const step = (-p.z / model.focal) * (e.shiftKey ? 0.05 : 0.01)
-    const x = p.x + (e.key === 'ArrowRight' ? step : e.key === 'ArrowLeft' ? -step : 0)
-    const z = p.z + (e.key === 'ArrowDown' ? step : e.key === 'ArrowUp' ? -step : 0)
-    place(selected, constrain(model, subject, { x, y: p.y, z }))
+    const frame = framing ?? model.original
+    const step = (Math.max(0.3, lens(frame, model.aspect).depthAt(p)) / frame.focal) * (e.shiftKey ? 0.05 : 0.01)
+    const azimuth = Math.atan2(frame.eye.x-frame.target.x, frame.eye.z-frame.target.z)
+    const right = e.key === 'ArrowRight' ? step : e.key === 'ArrowLeft' ? -step : 0
+    const back = e.key === 'ArrowDown' ? step : e.key === 'ArrowUp' ? -step : 0
+    const x = p.x + right*Math.cos(azimuth) + back*Math.sin(azimuth)
+    const z = p.z - right*Math.sin(azimuth) + back*Math.cos(azimuth)
+    place(selected, constrain(model, subject, { x, y: p.y, z }, p, frame), e.altKey)
   }
   async function render() {
     if (!model || !view.current || !changed || composing || inspect || rendering) return
@@ -406,7 +414,7 @@ export function SpatialEditor({ doc, source, close, apply }: Props) {
                     </button>
                     <i />
                     <label className="studio-pick">
-                      <span>{subject?.name ?? positions.filter(Boolean).length + ' objects'}</span>
+                      <span>{subject?.name ?? remaining + (remaining === 1 ? ' object' : ' objects')}</span>
                       <ChevronDown size={14} />
                       <select
                         aria-label="Select object"

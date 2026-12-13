@@ -3,8 +3,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { StringDecoder } from 'node:string_decoder'
 import { Writable } from 'node:stream'
 import { MAX_TOTAL_PIXELS } from '../src/document/manifest.ts'
-import { sceneSchema } from '../src/spatial/model.ts'
-import { depthPrompt } from '../src/spatial/depth.ts'
+import { maxSceneChars, sceneSchema } from '../src/spatial/observations.ts'
+import { depthPrompt } from '../src/spatial/palette.ts'
 import {
   imageModel,
   planner,
@@ -105,6 +105,7 @@ export function payload(input: RequestData) {
 }
 
 interface Reply {
+  usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number; totalTokenCount?: number }
   promptFeedback?: { blockReason?: string }
   candidates?: {
     finishReason?: string
@@ -142,7 +143,9 @@ export function normalize(data: Reply, task: RequestData['task']): Result {
   const structured = schemaFor(task)
   if (structured ? !text.trim() || assets.length > 0 : task === 'layers' ? assets.length > 48 : assets.length !== 1)
     throw new Failure(502, 'Unexpected number of outputs. Try a single composition.')
-  return { assets, text: text.slice(0, task === 'scene' ? 64000 : 16000) }
+  if (task === 'scene' && text.length > maxSceneChars)
+    throw new Failure(502, 'The scene analysis was too large. Your picture is unchanged.')
+  return { assets, text: task === 'scene' ? text : text.slice(0, 16000) }
 }
 
 export function apiFailure(status: number, task?: RequestData['task'], detail = '') {
@@ -200,7 +203,18 @@ export async function readReply(stream: AsyncIterable<Buffer>, task: RequestData
   const reason = layers
     ? 'The returned layers are too large to load. Try isolating one subject.'
     : 'The returned image is too large for this editor.'
-  return normalize(await read(stream, limit, reason), task)
+  const response = await read(stream, limit, reason)
+  if (process.env.NODE_ENV === 'development' && response?.usageMetadata) {
+    const { promptTokenCount, candidatesTokenCount, thoughtsTokenCount, totalTokenCount } = response.usageMetadata
+    const count = (n: unknown) => Number.isSafeInteger(n) && Number(n) >= 0 ? Number(n) : undefined
+    const input = count(promptTokenCount), output = count(candidatesTokenCount), thinking = count(thoughtsTokenCount)
+    const prefix = schemaFor(task) ? 'CANVAS_NEON' : 'CANVAS_IMAGE'
+    const rates = ['_INPUT_PER_M', '_OUTPUT_PER_M'].map(suffix => Number(process.env[prefix + suffix]))
+    const estimate = input !== undefined && output !== undefined && rates.every(n => Number.isFinite(n) && n >= 0)
+      ? (rates[0]*input + rates[1]*(output + (thinking ?? 0))) / 1e6 : undefined
+    console.debug('[canvas usage]', {task,input,output,thinking,total:count(totalTokenCount),estimate})
+  }
+  return normalize(response, task)
 }
 
 // Only classify a small error body. Never pass upstream text, identifiers,
@@ -270,7 +284,11 @@ export async function generateScene(input: RequestData, key: string, signal: Abo
   const job = AbortSignal.any([signal, stop.signal, deadline])
   const mapSignal = AbortSignal.any([job, AbortSignal.timeout(60_000)])
   try {
-    const layout = send(input, key, job)
+    const began = performance.now()
+    const timing = (stage: string) => {
+      if (process.env.NODE_ENV === 'development') console.debug('[spatial ms]',stage,Math.round(performance.now()-began))
+    }
+    const layout = send(input, key, job).finally(() => timing('layout'))
     const depth = async () => {
       try {
         const result = await send({ task: 'image', prompt: depthPrompt, images: input.images, size: '1K' }, key, mapSignal)
@@ -278,7 +296,7 @@ export async function generateScene(input: RequestData, key: string, signal: Abo
       } catch {
         // A missing depth image can still leave a complete editable scene.
         return []
-      }
+      } finally { timing('depth') }
     }
     const [scene, assets] = await Promise.all([layout, depth()])
     job.throwIfAborted()

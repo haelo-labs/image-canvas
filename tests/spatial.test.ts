@@ -18,6 +18,8 @@ import { renderFrame } from '../src/spatial/render.ts'
 import { reframePrompt, spatialPrompt } from '../src/spatial/instructions.ts'
 import { photoCamera } from '../src/spatial/viewport.ts'
 import { sculpt } from '../src/spatial/geometry.ts'
+import { fitScene } from '../src/spatial/fit.ts'
+import { initialRectangle, measuredMesh } from './fixtures/measurement.ts'
 import { fixture } from './fixtures/spatial.ts'
 
 const photo = { width: 4284, height: 5712 }
@@ -118,7 +120,7 @@ test('the locked perspective camera reproduces the measured frame at each depth'
     const camera = photoCamera(model)
     model.objects.forEach((s, i) => {
       const p = s.origin
-      assert.deepEqual(frameBox(projectBox(model, s, p)), fixture.objects[i].box)
+      assert.deepEqual(frameBox(initialRectangle(model, s, p)), fixture.objects[i].box)
       const foot = new Vector3(p.x, p.y, p.z).project(camera)
       near(foot.x * 0.5 + 0.5, s.box.x + s.box.width / 2)
       near(0.5 - foot.y * 0.5, s.box.y + s.box.height)
@@ -135,8 +137,13 @@ test('dragging changes perspective and location, constrains the shot and describ
   const moves = changes(scene, [p, ...origins.slice(1)])
   assert.equal(moves.length, 1)
   assert.equal(moves[0].action, 'move')
-  near(moves[0].target.height, s.box.height / 2)
-  near(moves[0].target.width, s.box.width / 2)
+  near(initialRectangle(scene,s,p).height, s.box.height / 2)
+  near(initialRectangle(scene,s,p).width, s.box.width / 2)
+  const measured = measuredMesh(scene,s,p)
+  near(moves[0].target.height, measured.height)
+  near(moves[0].target.width, measured.width)
+  near(moves[0].target.x, measured.x)
+  near(moves[0].target.y, measured.y)
   const prompt = spatialPrompt(scene, moves)
   assert.match(prompt, /to the position and scale shown/)
   assert.match(prompt, /Walker/)
@@ -367,7 +374,7 @@ test('two similar subjects are identified at their original and projected locati
 })
 
 test('a building extends behind its measured facade in both the preview and camera bounds', () => {
-  const data = reconstruct(JSON.stringify({ objects: [{ ...fixture.objects[2], kind: 'building', yaw: 0 }] }), photo)
+  const data = fitScene(reconstruct(JSON.stringify({ objects: [{ ...fixture.objects[2], kind: 'building', yaw: 0 }] }), photo))
   const s = data.objects[0]
   const box = new Box3().setFromObject(sculpt(s).group, true)
   near(box.max.z, s.origin.z)

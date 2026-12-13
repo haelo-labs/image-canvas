@@ -18,15 +18,15 @@ import { DiscardDialog } from './ui/DiscardDialog.tsx'
 import { Help } from './ui/Help.tsx'
 import { LayerPicker } from './ui/LayerPicker.tsx'
 import { LayerOrder } from './ui/LayerOrder.tsx'
-import { SpatialEditor } from './ui/SpatialEditor.tsx'
 import { finishLighting } from './document/lighting.ts'
 import { RenderStage, promptAspect, type Presentation } from './ui/RenderStage.tsx'
-import { analyzed } from './spatial/render.ts'
+import { analyzed } from './spatial/cache.ts'
 
 import logo from './assets/mark.svg'
 import thumb from './assets/last-light.webp'
 import sampleZip from './assets/last-light.zip?url'
 
+type EditorComponent = typeof import('./ui/SpatialEditor.tsx').SpatialEditor
 const accept = 'image/*,.heic,.heif,.avif,.jxl,.tif,.tiff,.svg,.zip'
 type Session = {
   document: ImageDocument
@@ -117,7 +117,8 @@ export default function App() {
   const [original, setOriginal] = useState(false)
   const [before, setBefore] = useState(false)
   const [pendingReset, setPendingReset] = useState<'fresh' | File | null>(null)
-  const [spatial, setSpatial] = useState(false)
+  const [SpatialEditor, setSpatialEditor] = useState<EditorComponent>()
+  const spatial = !!SpatialEditor
   const [mark, setMark] = useState<Mark>()
   const [brush, setBrush] = useState({ radius: 18, erase: false })
   const [blank, setBlank] = useState(false)
@@ -604,11 +605,20 @@ export default function App() {
                 title={!ready ? 'Spatial edit requires an API key' : analyzed(sessionDoc)
                   ? 'Open the saved 3D scene' : 'Build a 3D scene'}
                 disabled={!ready || running || busy || !!mark || !!info?.moving || !!pendingResult.current}
-                onClick={() => {
+                onClick={async () => {
                   if (!controller.current || active.current) return
                   cancel()
                   setPicker(null)
-                  setSpatial(true)
+                  setBusy(true)
+                  setError('')
+                  try {
+                    const { SpatialEditor } = await import('./ui/SpatialEditor.tsx')
+                    setSpatialEditor(() => SpatialEditor)
+                  } catch {
+                    setError('Couldn’t load Spatial edit. Check the connection and try again.')
+                  } finally {
+                    setBusy(false)
+                  }
                 }}
               >
                 <Box size={16} /><span>Spatial edit</span>
@@ -676,7 +686,7 @@ export default function App() {
       {dragging && session && <div className="drop-overlay">Release to open</div>}
       {busy && (
         <div className="loading" role="status">
-          <LoaderCircle size={20} /> Opening image…
+          <LoaderCircle size={20} /> Opening…
         </div>
       )}
       <div className="dock" inert={original}>
@@ -782,13 +792,13 @@ export default function App() {
           discard={() => resetDocument(pendingReset)}
         />
       )}
-      {spatial && sessionDoc && controller.current && (
+      {SpatialEditor && sessionDoc && controller.current && (
         <SpatialEditor doc={sessionDoc} source={controller.current.composite}
-          close={() => setSpatial(false)}
+          close={() => setSpatialEditor(undefined)}
           apply={async (work, description) => {
             const ok = await run(work, sessionDoc, {spatial:true, prompt:description})
             if (ok) {
-              setSpatial(false)
+              setSpatialEditor(undefined)
               controller.current?.collapse()
               controller.current?.select(null)
             }

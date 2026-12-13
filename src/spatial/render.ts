@@ -1,3 +1,4 @@
+import { editRegion } from './silhouette.ts'
 import { generate, photo } from '../ai/client.ts'
 import type { Change } from '../ai/edit.ts'
 import type { Asset, Photo, RequestData } from '../ai/protocol.ts'
@@ -8,7 +9,10 @@ import { MAX_LAYERS, MAX_TOTAL_PIXELS } from '../document/manifest.ts'
 import type { ImageDocument, Rect, Size } from '../document/model.ts'
 import { bytes, decode, draw } from '../document/raster.ts'
 import { reframePrompt, spatialPrompt, planningPrompt, parseDirections, type Directions } from './instructions.ts'
-import { refineScene } from './depth.ts'
+import { cache } from './cache.ts'
+import { originalOptics } from '../document/optics.ts'
+import { refineLayout } from './reconstruction.ts'
+export { analyzed } from './cache.ts'
 import {
   changes,
   frameBox,
@@ -20,26 +24,26 @@ import {
   type Reconstruction,
 } from './model.ts'
 
-// A document snapshot is immutable. Undo can revisit it without buying a new
-// analysis, while any pixel or layer change gets its own reconstruction.
-const cache = new WeakMap<ImageDocument, Reconstruction>()
-export const analyzed = (doc: ImageDocument) => cache.has(doc)
-
-async function applyMap(layout: Reconstruction, asset: Asset | Blob, signal: AbortSignal) {
+async function decodeMap(asset: Asset | Blob, signal: AbortSignal) {
   let bitmap: ImageBitmap
   try {
     bitmap = await decode(asset instanceof Blob ? asset : new Blob([bytes(asset.data)], { type: asset.mimeType }))
   } catch {
-    return layout
+    return
   }
   try {
     signal.throwIfAborted()
     const scale = Math.min(1, 768 / Math.max(bitmap.width, bitmap.height))
     const width = Math.round(bitmap.width * scale)
     const height = Math.round(bitmap.height * scale)
-    if (Math.min(width, height) < 32) return layout
-    const ctx = draw(bitmap, { width, height })
-    return refineScene(layout, ctx.getImageData(0, 0, width, height))
+    if (Math.min(width, height) < 32) return
+    const ctx = surface(width, height)
+    ctx.imageSmoothingEnabled = false
+    ctx.drawImage(bitmap, 0, 0, width, height)
+    return ctx.getImageData(0, 0, width, height)
+  } catch {
+    signal.throwIfAborted()
+    return
   } finally {
     bitmap.close()
   }
@@ -56,14 +60,17 @@ export async function analyze(doc: ImageDocument, image: HTMLCanvasElement, sign
     const pixels = check.getImageData(0, y, image.width, Math.min(128, image.height - y)).data
     for (let i = 3; i < pixels.length; i += 4)
       if (pixels[i] !== 255)
-        throw new Error('Spatial editing needs an opaque picture. Add a background behind transparent areas first.')
+        throw new Error(
+          'Spatial editing needs an opaque picture. Add a background behind transparent areas first.',
+        )
   }
   const input = await photo(image, 2048, true)
   signal.throwIfAborted()
   const { text, assets } = await generate({ task: 'scene', prompt: reconstructPrompt, images: [input] }, signal)
   signal.throwIfAborted()
-  const layout = reconstruct(text, doc)
-  const model = assets[0] ? await applyMap(layout, assets[0], signal) : layout
+  const layout = reconstruct(text, doc, originalOptics(doc))
+  const pixels = assets[0] ? await decodeMap(assets[0], signal) : undefined
+  const model = refineLayout(layout, pixels, signal, doc)
   signal.throwIfAborted()
   cache.set(doc, model)
   return model
@@ -87,29 +94,6 @@ export function renderFrame(doc: Size) {
   return { ...frame, box }
 }
 
-export function region(size: Size, moves: Moves) {
-  const { width, height } = size
-  const ctx = surface(width, height)
-  const margin = Math.max(4, Math.min(width, height) * 0.012)
-  ctx.fillStyle = 'white'
-  for (const change of moves)
-    for (const r of change.action === 'remove' ? [change.object.box] : [change.object.box, change.target]) {
-      const w = r.width * width,
-        h = r.height * height
-      const px = margin + w * 0.11,
-        py = margin + h * 0.065
-      ctx.beginPath()
-      ctx.roundRect(r.x * width - px, r.y * height - py, w + 2 * px, h + 2 * py + h * 0.085, margin)
-      ctx.fill()
-    }
-  const feathered = surface(width, height)
-  feathered.filter = 'blur(' + Math.max(1, margin * 0.22) + 'px)'
-  feathered.drawImage(ctx.canvas, 0, 0)
-  feathered.filter = 'none'
-  feathered.drawImage(ctx.canvas, 0, 0)
-  return feathered.canvas
-}
-
 // Flag a copied background only when a substantial camera move was asked
 // for and there is enough texture outside the edited subjects to compare.
 // Keep the returned photo available to compare, without replaying the job.
@@ -127,10 +111,12 @@ export function retainedBackground(source: HTMLCanvasElement, output: HTMLCanvas
       return false
     model.objects.forEach((s, i) => {
       const p = positions[i]
-      if (p && p.x === s.origin.x && p.z === s.origin.z && !['person', 'walking', 'seated'].includes(s.kind)) return
+      if (p && p.x === s.origin.x && p.z === s.origin.z && !['person', 'walking', 'seated'].includes(s.kind))
+        return
       skip.push(s.box)
       const r = p && shot.bounds(s, p)
-      if (r) skip.push({ x: r[1] / 1000, y: r[0] / 1000, width: (r[3] - r[1]) / 1000, height: (r[2] - r[0]) / 1000 })
+      if (r)
+        skip.push({ x: r[1] / 1000, y: r[0] / 1000, width: (r[3] - r[1]) / 1000, height: (r[2] - r[0]) / 1000 })
     })
   }
   const n = 96
@@ -149,7 +135,16 @@ export function retainedBackground(source: HTMLCanvasElement, output: HTMLCanvas
     for (let x = 1; x < n; x++) {
       const i = 4 * (y * n + x)
       if (Math.max(difference(a, i, a, i - 4), difference(a, i, a, i - 4 * n)) < 55) continue
-      if (skip.some((r) => x / n >= r.x && x / n <= r.x + r.width && y / n >= r.y && y / n <= r.y + r.height))
+      // A gradient spans adjacent samples, including one texel of downsampling.
+      if (
+        skip.some(
+          (r) =>
+            (x + 1) / n >= r.x &&
+            (x - 1) / n <= r.x + r.width &&
+            (y + 1) / n >= r.y &&
+            (y - 1) / n <= r.y + r.height,
+        )
+      )
         continue
       features++
       if (difference(a, i, b, i) < 32) matched++
@@ -162,11 +157,11 @@ async function maskedRequest(
   guide: HTMLCanvasElement,
   model: Reconstruction,
   moves: Moves,
+  marks: HTMLCanvasElement,
   directions?: Directions,
 ) {
   const frame = renderFrame(source)
   const { width, height, size, x, y } = frame
-  const marks = region(size, moves)
   function fit(input: HTMLCanvasElement, mask = false) {
     const ctx = surface(width, height)
     if (!mask) ctx.fillRect(0, 0, width, height)
@@ -204,6 +199,8 @@ export async function renderSpatial(
   const moves = changes(model, positions)
   if (!framing && !moves.length) throw new Error('Change the scene or framing before rendering.')
   if (!after?.width || !after.height) throw new Error('The placement guide is missing. Reopen Spatial edit.')
+  const marks = framing ? undefined : editRegion(renderFrame(source).size, model, positions)
+  signal.throwIfAborted()
   let directions: Directions | undefined
   if (framing || moves.some((m) => m.action === 'move')) {
     if (!before?.width || !before.height)
@@ -226,6 +223,12 @@ export async function renderSpatial(
     }
     if (framing) {
       status?.('Rendering the new viewpoint…')
+      if (import.meta.env?.DEV && model.field) {
+        const { reprojection } = await import('./reprojection.ts')
+        const result = reprojection(model, positions, framing)
+        if (result)
+          console.debug('[spatial reprojection]', { coverage: result.coverage, accepted: result.accepted })
+      }
       return renderView(doc, source, reframePrompt(model, positions, framing, directions), signal, [images[2]], {
         model,
         positions,
@@ -234,7 +237,7 @@ export async function renderSpatial(
     }
   }
   status?.('Rendering the scene…')
-  const masked = await maskedRequest(source, after, model, moves, directions)
+  const masked = await maskedRequest(source, after, model, moves, marks!, directions)
   return renderResult(doc, source, masked.request, signal, masked)
 }
 
