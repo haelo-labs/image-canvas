@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { modelFor, normalize, payload } from '../server/gemini.ts'
 import { spatialPlanSchema, type RequestData } from '../src/ai/protocol.ts'
-import { parseDirections, planningPrompt, reframePrompt, spatialPrompt } from '../src/spatial/instructions.ts'
+import { parseDirections, planningPrompt, reframePrompt, spatialPrompt, SpatialPlanMismatch } from '../src/spatial/instructions.ts'
 import { changes, reconstruct, type Placements } from '../src/spatial/model.ts'
 import { fixture } from './fixtures/spatial.ts'
 
@@ -52,6 +52,7 @@ test('spatial planning accepts exactly three ordered inputs and only structured 
 test('camera translation and a foreground move preserve the covered stairs as the camera landmark', () => {
   const data = JSON.parse(planningPrompt(model, positions, shot).split('\n').at(-1)!)
   assert.equal(data.camera.facingLandmark, 'Stone steps')
+  assert.deepEqual(data.requiredEdits, [{ id: 1, action: 'move' }, { id: 2, action: 'remove' }])
   assert.equal(data.camera.orbitRightDegrees, 0)
   assert.notDeepEqual(data.camera.from.eye, data.camera.to.eye)
   assert.deepEqual(
@@ -96,18 +97,50 @@ test('incomplete, duplicate, contradictory and unknown edits cannot silently cha
     { camera, edits: [walk, { ...remove, id: 4 }] },
     { camera, edits: [walk, { ...remove, id: 99 }] },
     { camera, edits: [{ ...walk, action: 'remove' }, remove] },
-    { camera: '', edits: [walk, remove] },
-    { camera, edits: [{ ...walk, destination: ' ' }, remove] },
-    { camera, edits: [{ ...walk, destination: 'near image 3' }, remove] },
-    { camera, edits: [{ ...walk, subject: 'a'.repeat(161) }, remove] },
+    { camera, edits: [{ ...walk, id: '1' }, remove] },
     { camera, edits: [walk, remove, {}] },
     null,
   ])
     assert.throws(
       () => parseDirections(JSON.stringify(result), model, edits, true),
-      /instructions were missing/,
+      SpatialPlanMismatch,
     )
-  assert.throws(() => parseDirections('{', model, edits, true))
+  assert.throws(() => parseDirections('{', model, edits, true), SpatialPlanMismatch)
+})
+
+test('optional wording never blocks a fully matched edit or sends invalid text to the renderer', () => {
+  for (const bad of ['', ' . . ', null, 'near image #3', '{unknown}', 'a'.repeat(751)]) {
+    const directions = parseDirections(
+      JSON.stringify({ camera: bad, edits: [{ ...walk, subject: bad, destination: bad }, remove] }),
+      model, edits, true,
+    )
+    const prompt = reframePrompt(model, positions, shot, directions)
+    assert.equal(directions.camera, '')
+    assert.match(prompt, /Move "Walker".*to the position and scale shown/)
+    assert.match(prompt, /Remove the seated woman/)
+    assert.match(prompt, /visible extent/)
+    assert.match(prompt, /field of view/)
+    assert.doesNotMatch(prompt, /near image|unknown|a{161}/)
+  }
+  const directions = parseDirections(JSON.stringify({ camera, edits: [
+    { ...walk, destination: 'b'.repeat(301) }, { ...remove, subject: 'a'.repeat(161) },
+  ] }), model, edits, false)
+  const prompt = spatialPrompt(model, edits, undefined, directions)
+  assert.ok(prompt.includes(walk.subject))
+  assert.match(prompt, /Remove "Seated visitor"/)
+  assert.doesNotMatch(prompt, /b{301}|a{161}/)
+})
+
+test('a camera-only change uses the saved camera even when the planner gives a blank description', () => {
+  const origins = model.objects.map(s => s.origin)
+  const data = JSON.parse(planningPrompt(model, origins, shot).split('\n').at(-1)!)
+  assert.deepEqual(data.requiredEdits, [])
+  const directions = parseDirections('{"camera":"","edits":[]}', model, [], true)
+  const prompt = reframePrompt(model, origins, shot, directions)
+  assert.match(prompt, /field of view/)
+  assert.match(prompt, /background perspective/)
+  assert.doesNotMatch(prompt, /Move "|Remove "/)
+  assert.throws(() => parseDirections(JSON.stringify({ camera, edits: [walk] }), model, [], true), SpatialPlanMismatch)
 })
 
 test('camera-only projection isolates parallax from explicit movement and deletion', () => {

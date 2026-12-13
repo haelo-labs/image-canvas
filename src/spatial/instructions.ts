@@ -66,7 +66,7 @@ function describeEdits(
     )
   })
   const preserve =
-    directions && moves.some((move) => move.action === 'move')
+    (directions || evidence) && moves.some((move) => move.action === 'move')
       ? ' Preserve appearance, clothing, pose, world facing and lighting. A moved subject appears only at its final visible location. Keep occluded parts hidden.'
       : ''
   return ' ' + lines.join(' ') + preserve + ' Fill newly exposed areas and match lighting and shadows.'
@@ -220,7 +220,7 @@ export function reframePrompt(
       ? 'Use ' + Math.round((100 * frame.focal) / model.focal) + '% of the original focal length. '
       : '') +
     (note && !inconsistent ? note + '. ' : '') +
-    (directions && shift
+    (evidence && shift
       ? 'Rebuild the background perspective from this camera. Show the parallax between near and distant objects. '
       : '') +
     'Match the camera angle and crop in image 2, including the background. Use the gray scene for layout only. Keep the style and identities from image 1.' +
@@ -294,6 +294,7 @@ export function planningPrompt(
     if (s.observation && objects[i].action === 'keep') fixed.set(s.observation.id, i + 1)
   })
   const data = {
+    requiredEdits: objects.filter(o => o.action !== 'keep').map(({ id, action }) => ({ id, action })),
     fixedRelations: model.relations?.flatMap((r) => {
       const a = fixed.get(r.a),
         b = fixed.get(r.b)
@@ -325,10 +326,10 @@ Inputs in order: source photograph, original gray reconstruction, saved gray vie
 Each id links three projections. sourceBox is the measured photo box. sourceVisibleBox is its modeled visible extent. cameraOnly is the intermediate projection after applying only the camera, with every original object still in place. targetBox and visibleBox are final, after explicit moves and removals. Do not treat parallax as another subject move. The saved view determines the final composition. Boxes are [top,left,bottom,right] clipped to 0..1000. Landmarks are visible [x,y] from top left in the same units. Match head, visible foot contacts, architectural edges, relative sizes, crop and negative space. Respect occludedBy ids and visibleFraction. Hidden objects still exist. A null targetBox means outside or removed.
 XYZ in estimated metres is right, up, toward the original camera. RightUpForward deltas reverse the Z sign. Focal length and vertical principal point (horizon) use image height, principalX uses width. Positive rollDegrees tilts the image clockwise. Positive orbit puts the eye to the right of the aim point. Lens heading turns the opposite direction. rangeRatio is eye-to-aim distance relative to source. targetDepth is distance along the new camera axis. fixedRelations link stationary objects (0 is ground). overlapsInFrontOf gives the id of the nearest stationary landmark occluded by this move.
 ${framing ? 'camera: Describe visible landmark alignment, exposed surfaces, crop and foreground/background parallax from that precise viewpoint. Use facingLandmark even if partly covered. Camera measurements will be supplied directly. Do not estimate angles or rotate subjects.' : 'camera: Return an empty string. The camera is locked.'}
-edits: Include exactly one entry per move or remove with its original id and action. Skip keep objects even when the camera changed. Use [] if none.
-subject: Short noun phrase identifying the subject by visible features such as clothing.
-destination: For a move, give a location completing "Move [subject] ...". Compare cameraOnly to final, depth, contact point and nearest stationary landmarks. State when in front of, beside or behind one. Preserve pose and facing. For removal use an empty string.
-Do not mention image numbers, gray models, IDs, numeric coordinates or the editing process. No extra edits.
+edits: Copy each numeric id and action from requiredEdits exactly once, including hidden and off-frame subjects. Add subject and destination to each entry. Return [] when requiredEdits is empty. Never add stationary objects.
+subject: Short noun phrase identifying the subject by visible features such as clothing (up to 160 characters).
+destination: For a move, give a location completing "Move [subject] ..." (up to 300 characters). Compare cameraOnly to final, depth, contact point and nearest stationary landmarks. State when in front of, beside or behind one. Preserve pose and facing. For removal use an empty string.
+Keep camera under 750 characters. In descriptive text only, omit image numbers, gray models, IDs, numeric coordinates and the editing process.
 `
   let json = JSON.stringify(data)
   if (text.length + json.length > 32000)
@@ -338,36 +339,45 @@ Do not mention image numbers, gray models, IDs, numeric coordinates or the editi
   return text + json
 }
 
-// Preserve the exact actions chosen in the editor. A partial response must
-// never launch a paid image render that silently drops a move or deletion.
+// Only an invalid action list offers the direct-render path. Network, billing,
+// cancellation and provider errors must never be treated as permission to retry.
+export class SpatialPlanMismatch extends Error {
+  constructor(reason: string) {
+    super(reason + ' Your edits are still here. Choose “Render from 3D” to skip another planning request.')
+  }
+}
+
+// Prose is optional. The saved camera, labels, projected destinations and
+// visibility already describe every edit. Never forward suspect wording.
+function phrase(value: unknown, limit: number) {
+  if (typeof value !== 'string' || value.length > limit || /[{}]|\bimage\s*#?\d/i.test(value)) return ''
+  return value.replace(/\s+/g, ' ').replace(/[.\s]+$/, '').trim()
+}
+
 export function parseDirections(
   text: string,
   model: Reconstruction,
   moves: Moves,
   reframe: boolean,
 ): Directions {
-  const invalid = new Error('Some spatial instructions were missing. Your edits are still here.')
   let result
   try {
     result = JSON.parse(text)
   } catch {
-    throw invalid
+    throw new SpatialPlanMismatch('The AI returned an unreadable plan.')
   }
-  const phrase = (value: unknown, limit: number) => {
-    if (typeof value !== 'string' || value.length > limit || /[{}]|\bimage\s*#?\d/i.test(value)) throw invalid
-    const clean = value.trim().replace(/\s+/g, ' ').replace(/[.]+$/, '')
-    if (!clean) throw invalid
-    return clean
-  }
-  if (!Array.isArray(result?.edits) || result.edits.length !== moves.length) throw invalid
+  if (!Array.isArray(result?.edits) || result.edits.length < moves.length)
+    throw new SpatialPlanMismatch('The AI returned an incomplete plan.')
+  const mismatch = () => new SpatialPlanMismatch('The AI plan didn’t match your edits.')
+  if (result.edits.length !== moves.length) throw mismatch()
   const camera = reframe ? phrase(result.camera, 750) : ''
   const edits = new Map<Subject, Direction>()
   for (const entry of result.edits) {
-    if (!Number.isInteger(entry?.id)) throw invalid
+    if (!Number.isInteger(entry?.id)) throw mismatch()
     const object = model.objects[entry.id - 1]
     const move = moves.find((m) => m.object === object)
-    if (!move || move.action !== entry.action || edits.has(object)) throw invalid
-    const subject = phrase(entry.subject, 160)
+    if (!move || move.action !== entry.action || edits.has(object)) throw mismatch()
+    const subject = phrase(entry.subject, 160) || label(object.name)
     const destination = move.action === 'move' ? phrase(entry.destination, 300) : ''
     edits.set(object, { subject, destination })
   }

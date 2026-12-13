@@ -259,6 +259,7 @@ export async function renderSpatial(
   signal: AbortSignal,
   framing: Framing | null = null,
   status?: (message: string) => void,
+  plan: 'ai' | 'scene' = 'ai',
 ): Promise<Change> {
   signal.throwIfAborted()
   const moves = changes(model, positions)
@@ -269,33 +270,39 @@ export async function renderSpatial(
   let directions: Directions | undefined
   let evidence: FramingEvidence | undefined
   if (framing || moves.some((m) => m.action === 'move')) {
-    if (!before?.width || !before.height)
-      throw new Error('The original camera view is missing. Reopen Spatial edit.')
-    status?.(framing ? 'Planning the new viewpoint…' : 'Planning the new placement…')
     evidence = framingEvidence(model, positions, framing)
     const area = framing ? reframeArea(source) : undefined
-    const images = await Promise.all([source, before, after].map((c) => alignedPhoto(c, 1280, true, area)))
-    signal.throwIfAborted()
-    const highReasoning = wantsReview(doc, 'render')
-    const deadline = AbortSignal.timeout(highReasoning ? 90_000 : 45_000)
-    const job = AbortSignal.any([signal, deadline])
-    try {
-      const { text } = await generate(
-        {
-          task: 'spatialPlan',
-          images,
-          prompt: (area?.note ?? '') + planningPrompt(model, positions, framing, evidence),
-          highReasoning,
-        },
-        job,
-      )
-      job.throwIfAborted()
-      directions = parseDirections(text, model, moves, !!framing)
-    } catch (error) {
+    let guide: Photo | undefined
+    if (plan === 'ai') {
+      if (!before?.width || !before.height)
+        throw new Error('The original camera view is missing. Reopen Spatial edit.')
+      status?.(framing ? 'Planning the new viewpoint…' : 'Planning the new placement…')
+      const images = await Promise.all([source, before, after].map((c) => alignedPhoto(c, 1280, true, area)))
+      guide = images[2]
       signal.throwIfAborted()
-      if (deadline.aborted) throw new Error('Planning timed out. Your spatial edits are still here.')
-      throw error
+      const highReasoning = wantsReview(doc, 'render')
+      const deadline = AbortSignal.timeout(highReasoning ? 90_000 : 45_000)
+      const job = AbortSignal.any([signal, deadline])
+      try {
+        const { text } = await generate(
+          {
+            task: 'spatialPlan',
+            images,
+            prompt: (area?.note ?? '') + planningPrompt(model, positions, framing, evidence),
+            highReasoning,
+          },
+          job,
+        )
+        job.throwIfAborted()
+        directions = parseDirections(text, model, moves, !!framing)
+      } catch (error) {
+        signal.throwIfAborted()
+        if (deadline.aborted) throw new Error('Planning timed out. Your spatial edits are still here.')
+        throw error
+      }
     }
+    // On explicit recovery, derive everything from this snapshot. No text
+    // from the rejected plan and no additional planner call.
     if (framing) {
       status?.('Rendering the new viewpoint…')
       return renderView(
@@ -303,7 +310,7 @@ export async function renderSpatial(
         source,
         reframePrompt(model, positions, framing, directions, evidence),
         signal,
-        [images[2]],
+        [guide ?? await alignedPhoto(after, 1280, true, area)],
         {
           model,
           positions,
@@ -316,7 +323,7 @@ export async function renderSpatial(
   status?.('Rendering the scene…')
   const masked = await maskedRequest(source, after, model, moves, marks!, directions, evidence)
   const view = { model, positions, frame: null, status }
-  if (directions) await addReferences(masked.request, source, view, signal)
+  if (evidence) await addReferences(masked.request, source, view, signal)
   return renderResult(doc, source, masked.request, signal, masked, view)
 }
 

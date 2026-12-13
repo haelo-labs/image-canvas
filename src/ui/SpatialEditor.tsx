@@ -32,6 +32,7 @@ import { prepared, reviewOutcome } from '../spatial/cache.ts'
 import { settle } from '../spatial/support.ts'
 import { lens } from '../spatial/lens.ts'
 import { analyze, analyzed, renderSpatial } from '../spatial/render.ts'
+import { SpatialPlanMismatch } from '../spatial/instructions.ts'
 import type { mountScene, createStudio } from '../spatial/viewport.ts'
 import './spatial.css'
 
@@ -39,7 +40,7 @@ type Props = {
   doc: ImageDocument
   source: HTMLCanvasElement
   close: () => void
-  confirmRender: () => Promise<boolean>
+  confirmRender: (direct: boolean) => Promise<boolean>
   apply: (
     work: (signal: AbortSignal, status: (s: string) => void) => Promise<Change>,
     description: string,
@@ -70,7 +71,9 @@ export function SpatialEditor({ doc, source, close, apply, confirmRender }: Prop
   })
   const [rendering, setRendering] = useState(false)
   const [error, setError] = useState('')
+  const [recovery, setRecovery] = useState<Snapshot>()
   const { past, present, future } = history
+  const direct = recovery === present
   const { positions, framing } = present
   const remaining = positions.filter(Boolean).length
   const subject = positions[selected] ? model?.objects[selected] : undefined
@@ -224,7 +227,7 @@ export function SpatialEditor({ doc, source, close, apply, confirmRender }: Prop
   }
   async function render() {
     if (!model || !view.current || !changed || composing || inspect || rendering) return
-    if (!await confirmRender()) return
+    if (!await confirmRender(direct)) return
     setError('')
     const edits = changes(model, positions)
     const summary = [
@@ -232,15 +235,17 @@ export function SpatialEditor({ doc, source, close, apply, confirmRender }: Prop
       ...edits.map((e) => (e.action === 'move' ? 'Move ' : 'Remove ') + e.object.name),
     ].join(' · ')
     try {
-      const guides = view.current.guides(!!framing || edits.some((edit) => edit.action === 'move'))
+      const guides = view.current.guides(!direct && (!!framing || edits.some((edit) => edit.action === 'move')))
       setRendering(true)
       dialog.current?.close()
       const applied = await apply(
-        (signal, status) => renderSpatial(doc, source, model, positions, guides, signal, framing, status),
+        (signal, status) => renderSpatial(doc, source, model, positions, guides, signal, framing, status,
+          direct ? 'scene' : 'ai'),
         summary,
       )
       if (applied) return
     } catch (e) {
+      if (e instanceof SpatialPlanMismatch) setRecovery(present)
       setError(message(e))
     }
     setRendering(false)
@@ -310,7 +315,7 @@ export function SpatialEditor({ doc, source, close, apply, confirmRender }: Prop
             onClick={render}
             title={changed ? 'Render with Google AI · Billed by Google' : 'Move or remove an object, or reframe the photo'}
           >
-            <Check size={16} /> Done &amp; render
+            <Check size={16} /> {direct ? 'Render from 3D' : 'Done & render'}
           </button>
         </div>
       )}

@@ -880,8 +880,9 @@ export default function App() {
       {SpatialEditor && sessionDoc && controller.current && (
         <SpatialEditor doc={sessionDoc} source={controller.current.composite}
           close={() => setSpatialEditor(undefined)}
-          confirmRender={async () => {
+          confirmRender={async (direct) => {
             if (!ready) { openSettings(); return false }
+            if (direct) return approve('Render from the 3D view?', 'Use the camera and edits shown in your preview. Google will receive the photo, detail crops and placement guide. This skips AI planning. The image output costs about $0.034 to $0.05.', 'render')
             return approve('Render the photo?', 'Google will use your picture, detail crops and placement guides. One 1K or 2K output costs about $0.034 to $0.05.', 'render')
           }}
           apply={async (work, description) => {

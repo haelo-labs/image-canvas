@@ -100,7 +100,8 @@ window.fetch = async (url, init) => {
     const edits = scene.objects.flatMap(({ id, action, name }: { id:number; action:string; name:string }) =>
       action === 'keep' ? [] : [{ id, action, subject: name, destination: action === 'move' ? 'near the steps' : '' }])
     const camera = scene.camera.changed ? 'Retake the scene from the new viewpoint.' : ''
-    return Response.json({ text: JSON.stringify({ camera, edits }), assets: [] })
+    const omit = new URLSearchParams(location.search).has('incomplete')
+    return Response.json({ text: JSON.stringify({ camera, edits: omit ? edits.slice(1) : edits }), assets: [] })
   }
   const lighting = request.task === 'image' && request.prompt.startsWith('Relight the entire scene')
   if (request.task === 'mask' || lighting) {

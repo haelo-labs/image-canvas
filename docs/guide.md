@@ -72,6 +72,8 @@ One picture leaves distances and hidden surfaces uncertain. Large viewpoint chan
 3. **Change the shot** — Choose **Reframe** to control the photo camera. Use the arrow keys for 1° steps or Shift + arrows for 5°. **Use 3D view** copies the current workspace angle. **Original** restores the starting camera. Choose **Set frame** to save the shot.
 4. **Render** — Choose **Done & render**. With the camera fixed, the editor masks the old and new visible outlines and nearby shadow areas. If the entire edit is hidden, move the subject into view or reframe. A changed camera uses the current picture and the saved gray preview to request a new 2K view. **Stop** returns to the 3D editor with your placements intact.
 
+If the AI plan misses or changes an edit, Image Canvas pauses before generating the photo. Choose **Render from 3D** to use the camera and placements in your preview. This skips a second planning request. Google still bills for the image and any optional check. Changing the scene starts a new plan the next time you render.
+
 You can also type `Reframe the photo as if taken from the left edge` directly on the canvas. This uses your words and the current picture. To specify a camera position and subject placement together, use **Spatial edit** and **Set frame**. Check the background perspective as well as the subject. Even a result with no warnings can differ from the guide.
 
 ## Canvas controls

@@ -11,6 +11,7 @@ import { dispose, importFile } from '../src/document/import.ts'
 import { createRenderer, prepare } from '../src/canvas/renderer.ts'
 import { initialCamera } from '../src/canvas/camera.ts'
 import { analyze, renderSpatial, retainedBackground } from '../src/spatial/render.ts'
+import { SpatialPlanMismatch } from '../src/spatial/instructions.ts'
 import { editRegion, matchLayers } from '../src/spatial/silhouette.ts'
 import { fitScene } from '../src/spatial/fit.ts'
 import { frameBox, projectBox, reconstruct, shotProjection } from '../src/spatial/model.ts'
@@ -372,9 +373,36 @@ async function run() {
     fixtures.push(plan(camera,[seated]))
     let incomplete = false
     try { await renderSpatial(other,flat.canvas,dense,movedSubjects,guides,job.signal,frame) }
-    catch (e) { incomplete = (e as Error).message.includes('instructions were missing') }
+    catch (e) { incomplete = e instanceof SpatialPlanMismatch && e.message.includes('Render from 3D') }
     check(incomplete && requests.length===start+3 && requests.at(-1)?.task==='spatialPlan',
       'a plan missing a move never sends an incomplete render')
+    fixtures.push({ text: '', assets: [await photo(changed.canvas)] })
+    const direct = await renderSpatial(other, flat.canvas, dense, movedSubjects, {after:guides.after},
+      job.signal, frame, undefined, 'scene')
+    const recovered = requests.at(-1)!
+    check(requests.length === start+4 && recovered.task === 'reframe' && references(recovered,2) &&
+      recovered.images[1].data === movedJob.images[1].data && recovered.prompt.includes('Move "Walker"') &&
+      recovered.prompt.includes('Remove "Seated visitor"') && recovered.prompt.includes('field of view') &&
+      recovered.prompt.includes('visible extent') && !recovered.prompt.includes(camera) &&
+      same(flatten(source),flat.canvas),
+      'confirmed recovery sends one render with the saved guide and every action, without the rejected plan')
+    dispose(direct.doc)
+    fixtures.push({ text: '', assets: [await photo(changed.canvas)] })
+    const directMove = await renderSpatial(source,flat.canvas,scene,positions,{after:bg.canvas},
+      job.signal, null, undefined, 'scene')
+    const maskedRecovery = requests.at(-1)!
+    check(requests.length === start+5 && maskedRecovery.task === 'mask' && references(maskedRecovery,3) &&
+      maskedRecovery.prompt.includes('Move "Walker"') && maskedRecovery.prompt.includes('visible extent') &&
+      maskedRecovery.images[1].data === change.images[1].data && same(flatten(source),flat.canvas),
+      'recovery also preserves fixed-camera masks and appearance crops without replanning')
+    dispose(directMove.doc)
+    fixtures.push(plan('Match image 2',[]),{text:'', assets:[await photo(changed.canvas)]})
+    const cameraOnly = await renderSpatial(other, flat.canvas, dense, origins, guides, job.signal, frame)
+    const clean = requests.at(-1)!
+    check(requests.length === start+7 && clean.task === 'reframe' && !clean.prompt.includes('Match image 2') &&
+      clean.prompt.includes('field of view') && clean.images[1].data === movedJob.images[1].data,
+      'a bad camera phrase falls back to measured framing with no extra request')
+    dispose(cameraOnly.doc)
     const stopped = new AbortController()
     stopped.abort()
     const beforeStop = requests.length
