@@ -1,6 +1,6 @@
 # Operating Image Canvas
 
-The repository is the source of truth. The same React, Canvas and Three.js editor runs locally, on an HTTPS static host and in the Sites build. A fresh editor page starts with no document and no Google connection. **Try sample** opens the bundled *Last Light* project with nine layers and a hand-prepared spatial layout. Export a layered ZIP to continue editing later. Refreshing the same tab can restore the last local save.
+The repository is the source of truth. The same React, Canvas and Three.js editor runs locally, on an HTTPS static host and in the Sites build. A fresh editor page starts with no document and no Google connection. **Try sample** opens the bundled *Shanghai Crossing* project with 14 layers and a hand-prepared spatial layout. Export a layered ZIP to continue editing later. Refreshing the same tab can restore the last local save.
 
 ## Local development and self-hosting
 

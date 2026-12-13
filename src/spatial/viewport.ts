@@ -297,7 +297,7 @@ export function mountScene(
   }
   function reset() {
     // Fit the actual 3D bounding box along the initial viewing direction.
-    const direction = new Vector3(0.43, 0.36, 1).normalize()
+    const direction = new Vector3().copy(data.workspaceDirection ?? { x: 0.43, y: 0.36, z: 1 }).normalize()
     camera.position.copy(center).add(direction)
     camera.lookAt(center)
     const inverse = camera.quaternion.clone().invert()

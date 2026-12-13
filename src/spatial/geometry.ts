@@ -87,7 +87,8 @@ export function sculpt(s: Subject, resolution = 1) {
   const n = s.count
   let articulated = false
   let fitWheels: (() => void) | undefined
-  switch (s.kind) {
+  if (s.buildShape) s.buildShape(kit)
+  else switch (s.kind) {
     case 'walking':
     case 'seated':
     case 'person':

@@ -5,7 +5,7 @@ import { surface } from '../src/document/composite.ts'
 import { bytes, decode, dimensions, draw } from '../src/document/raster.ts'
 import { photo } from '../src/ai/client.ts'
 import type { Photo, RequestData } from '../src/ai/protocol.ts'
-import sampleZip from '../src/assets/last-light.zip?url'
+import sampleZip from '../src/assets/shanghai.zip?url'
 
 const scene = surface(720, 540)
 const subject = surface(720, 540)

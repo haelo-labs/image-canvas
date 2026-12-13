@@ -1,4 +1,4 @@
-import { editRegion, rasterSize } from './silhouette.ts'
+import { editRegion, matchLayers, rasterSize } from './silhouette.ts'
 import { generate, photo } from '../ai/client.ts'
 import type { Change } from '../ai/edit.ts'
 import type { Asset, Photo, RequestData } from '../ai/protocol.ts'
@@ -79,8 +79,8 @@ export async function analyze(
   const previous = cache.get(doc)
   if (previous) return previous
   if (prepared(doc)) {
-    const { lastLight } = await import('./sample.ts')
-    const scene = lastLight(doc, signal)
+    const { shanghai } = await import('./sample.ts')
+    const scene = matchLayers(doc, shanghai(doc, signal))
     cache.set(doc, scene)
     return scene
   }

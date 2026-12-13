@@ -45,14 +45,16 @@ test('the photo importer rejects disguised markup and keeps archive safeguards',
 })
 
 test('loads the shipped archive with unique, ordered layers and real WebP payloads', () => {
-  const zip = readFileSync(new URL('../src/assets/last-light.zip', import.meta.url))
+  const zip = readFileSync(new URL('../src/assets/shanghai.zip', import.meta.url))
   const doc = readArchive(zip)
-  assert.equal(doc.width, 1920)
-  assert.equal(doc.height, 1200)
-  assert.equal(doc.layers.length, 9)
-  assert.equal(doc.layers[0].id, 'sky')
-  assert.equal(doc.layers.at(-1)?.id, 'forest')
+  assert.equal(doc.name, 'Shanghai Crossing')
+  assert.deepEqual([doc.width, doc.height], [1536, 2304])
+  assert.deepEqual(doc.layers.map(l => l.id), [
+    'buildings', 'road', 'tree', 'signal', 'puffer', 'gray-rider', 'scooters', 'street-sign',
+    'bike-lane', 'right-rider', 'blue-bike', 'scooter-bag', 'yellow-bike', 'white-jacket',
+  ])
   for (const layer of doc.layers) {
+    assert(layer.x >= 0 && layer.y >= 0 && layer.x + layer.width <= doc.width && layer.y + layer.height <= doc.height)
     assert.equal(String.fromCharCode(...layer.image.subarray(8, 12)), 'WEBP')
   }
 })

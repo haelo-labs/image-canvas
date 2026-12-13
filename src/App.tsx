@@ -28,8 +28,8 @@ import { connection } from './ai/connection.ts'
 import { count, measure } from './metrics.ts'
 
 import logo from './assets/mark.svg'
-import thumb from './assets/last-light.webp'
-import sampleZip from './assets/last-light.zip?url'
+import thumb from './assets/shanghai.webp'
+import sampleZip from './assets/shanghai.zip?url'
 
 const connected = () => localServer() || connection.connected()
 
@@ -667,7 +667,7 @@ export default function App() {
       if (!file) {
         const response = await fetch(sampleZip)
         if (!response.ok) throw new Error('The sample couldn’t be opened.')
-        file = new File([await response.blob()], 'last-light.zip', { type: 'application/zip' })
+        file = new File([await response.blob()], 'shanghai.zip', { type: 'application/zip' })
       }
       doc = await importFile(file)
       if (sample) markSample(doc)

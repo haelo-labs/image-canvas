@@ -56,6 +56,8 @@ export interface Camera {
   horizon: number
 }
 export interface Subject {
+  /** Locally authored shapes use the normal mesh, picking and projection pipeline. */
+  buildShape?: (kit: import('./components.ts').Components) => void
   observation?: Observation
   structure?: Structure
   surface?: SurfaceMesh
@@ -75,6 +77,8 @@ export interface Subject {
   ridge?: number[]
 }
 export interface Reconstruction extends Camera {
+  /** Initial workbench orbit only. Never used by the photo lens. */
+  workspaceDirection?: Position
   silhouettes?: import('./silhouette.ts').Silhouettes
   // Snapshot of the validated measurements, independent of fitted geometry,
   // accepted relationships and subsequent user placements.

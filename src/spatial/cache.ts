@@ -1,4 +1,4 @@
-import type { ImageDocument } from '../document/model.ts'
+import type { ImageDocument, Layer } from '../document/model.ts'
 import type { Reconstruction } from './model.ts'
 
 // History snapshots are immutable. Never attach a late analysis to a newer
@@ -20,10 +20,15 @@ export const outcomes = new WeakMap<Reconstruction, Review>()
 export const reviewOutcome = (model: Reconstruction) => outcomes.get(model)
 
 // Only the bundled sample can opt in. Never infer trust from an uploaded filename.
-const sampleImages = new WeakSet<ImageBitmap>()
+// Keep the initial crop as well as the bitmap identity. An edited layer can
+// be moved and scaled in any order, including across a recovered history.
+const sampleImages = new WeakMap<ImageBitmap, Layer>()
 export function markSample(doc: ImageDocument) {
-  for (const layer of doc.layers) sampleImages.add(layer.image)
+  // An older tab may have saved a different bundled example.
+  if (!doc.layers.some(layer => layer.id === 'white-jacket')) return
+  for (const layer of doc.layers) sampleImages.set(layer.image, layer)
 }
+export const originalLayer = (layer: Layer) => sampleImages.get(layer.image)
 export function prepared(doc: ImageDocument) {
-  return doc.layers.every(layer => sampleImages.has(layer.image)) && doc.layers.some(layer => layer.id === 'boat')
+  return doc.layers.length > 0 && doc.layers.every(layer => originalLayer(layer)?.id === layer.id)
 }

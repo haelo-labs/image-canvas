@@ -4,7 +4,9 @@ An open-source image editor by [Haelō Labs](https://github.com/haelo-labs). Tur
 
 [Try it locally](#try-it-locally) · [Use your own API key](#use-your-own-gemini-api-key) · [Editor guide](docs/guide.md)
 
-![Image Canvas showing the nine layers of a sunset landscape with the red sailboat selected](docs/image-canvas.jpg)
+![Shanghai Crossing beside its 14 editable layers, with the cyclist in the white jacket selected](docs/image-canvas.jpg)
+
+*Shanghai Crossing* is adapted from [Tyler Zhang’s photograph on Unsplash](https://unsplash.com/photos/cyclists-at-intersection-in-shanghai-sGOHl0FWMiA). The [Unsplash License](https://unsplash.com/license) covers the source photo. The MIT license covers the code.
 
 ## Try it locally
 
@@ -17,7 +19,7 @@ npm ci
 npm run dev
 ```
 
-Open the local URL printed in your terminal and click **Try sample**. Select the red sail, drag it across the lake, then click **Expand 9 layers**. If prompted to connect for relighting, choose **Stay offline** to keep your changes. Choose **Spatial edit** to explore the prepared 3D scene, move the boat and reframe the camera. No API key needed. Save a layered ZIP before closing the tab.
+Open the local URL printed in your terminal and click **Try sample**. Drag the cyclist in the white jacket to the left, then click **Expand 14 layers**. Cancel the relighting prompt to keep your changes offline. Collapse the layers and choose **Spatial edit** to move a bike or reframe the camera. You can explore all 20 objects without an API key. Save a layered ZIP before closing the tab.
 
 ## Use your own Gemini API key
 

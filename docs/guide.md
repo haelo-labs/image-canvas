@@ -4,14 +4,14 @@
 
 ## Explore the sample
 
-Choose **Try sample** to open *Last Light*. Its nine layers are ready to edit without an API key.
+Choose **Try sample** to open *Shanghai Crossing*. The [photograph by Tyler Zhang](https://unsplash.com/photos/cyclists-at-intersection-in-shanghai-sGOHl0FWMiA) is available under the [Unsplash License](https://unsplash.com/license). The sample uses photographic cutouts and AI-assisted fills for the street, distant riders and partially hidden bicycles. You can edit all 14 layers without an API key.
 
-1. Select the red sail and drag it to the right, in front of the distant trees.
-2. Click **8 / 9** above the prompt and choose **Send backward**. The trees now cover part of the sail.
-3. Click **Expand 9 layers** and drag the sail’s diagonal grip down and left to bring it forward again. Collapse the stack to see the result. Choose **Stay offline** or **Cancel** to keep the new layout without relighting.
-4. Choose **Spatial edit**. Move the boat, orbit around the scene or adjust **Reframe**. This 3D layout was prepared by hand for the built-in project. Rendering a new photograph is a separate paid action. Opening an exported ZIP starts a fresh document without the prepared layout.
+1. Select the cyclist in the white jacket. Drag him left until the two yellow bikes overlap.
+2. Click **14 / 14** above the prompt and choose **Send backward**. The cyclist in the black jacket now appears in front.
+3. Click **Expand 14 layers** and drag the white jacket’s diagonal grip down and left to bring it forward again. Collapse the stack. Choose **Cancel** if prompted to relight the scene and you want to keep the edit offline.
+4. Choose **Spatial edit**. Move a cyclist, orbit around the intersection or choose **Reframe**. This hand-built scene has 20 selectable objects. The geometry approximates the photograph. Rendering a new photograph is a separate paid action. Opening an exported ZIP starts a fresh document without the prepared layout.
 
-![Last Light expanded into separate layers for the sky, sun, birds, mountains, lake, trees and sailboat](last-light.jpg)
+![Shanghai Crossing and the expanded stack of riders, street signs, traffic lights, tree, road and buildings](image-canvas.jpg)
 
 Hold the eye button above the prompt to compare with the original. Export a **layered ZIP** before leaving to keep your edits. See [refresh recovery](#refresh-recovery) for what the browser can restore.
 
@@ -114,7 +114,7 @@ While an image is open, the browser saves an encrypted recovery copy. Refreshing
 
 ## Import images
 
-Drop one file anywhere on the page, click the empty canvas or use **+ → Open document**. A static SVG opens as individually selectable graphic and text elements. Photos open as a single layer. JPEG, PNG and WebP are recommended. The editor also recognizes GIF, BMP, ICO, AVIF, HEIC, HEIF, TIFF and JPEG XL when the browser can decode them. Animated files open as a still. For multiple layers, use a ZIP containing one `manifest.json` and PNG or WebP files. Inspect [the sample archive](../src/assets/last-light.zip) for a complete example.
+Drop one file anywhere on the page, click the empty canvas or use **+ → Open document**. A static SVG opens as individually selectable graphic and text elements. Photos open as a single layer. JPEG, PNG and WebP are recommended. The editor also recognizes GIF, BMP, ICO, AVIF, HEIC, HEIF, TIFF and JPEG XL when the browser can decode them. Animated files open as a still. For multiple layers, use a ZIP containing one `manifest.json` and PNG or WebP files. Inspect [the sample archive](../src/assets/shanghai.zip) for a complete example.
 
 ### Large photos
 
