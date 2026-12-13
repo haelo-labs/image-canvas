@@ -21,10 +21,13 @@ import { photo } from '../ai/client.ts'
 import { defaultIsolation } from '../ai/intent.ts'
 import { openPhoto } from '../document/photo.ts'
 import type { Options } from '../ai/edit.ts'
+import type { Draft } from '../document/snapshot.ts'
 import { Menu } from './Menu.tsx'
 
 export type Mark = NonNullable<Options['mark']>
 interface Props {
+  draft: Draft
+  setDraft: (draft: Draft) => void
   open: () => void
   openSettings: () => void
   busy: boolean
@@ -128,11 +131,11 @@ function EditType({ layer, apply }: { layer: Layer; apply: Props['editText'] }) 
 }
 
 type BrushTool = { radius: number; erase: boolean }
-export function BrushControls({ mark, brush, setBrush, cancel, exit, inert }: {
+export function BrushControls({ mark, brush, setBrush, clear, exit, inert }: {
   mark: Mark
   brush: BrushTool
   setBrush: (tool: BrushTool) => void
-  cancel: () => void
+  clear: () => void
   exit: () => void
   inert: boolean
 }) {
@@ -155,10 +158,7 @@ export function BrushControls({ mark, brush, setBrush, cancel, exit, inert }: {
       />
       <button
         title="Clear marks"
-        onClick={() => {
-          cancel()
-          mark.canvas.getContext('2d')!.clearRect(0, 0, mark.canvas.width, mark.canvas.height)
-        }}
+        onClick={clear}
       >
         <Trash2 size={15} />
       </button>
@@ -171,8 +171,7 @@ export function BrushControls({ mark, brush, setBrush, cancel, exit, inert }: {
 
 export function Prompt(props: Props) {
   const { doc, layer, mark, pending, ready } = props
-  const [prompt, setPrompt] = useState('')
-  const [refs, setRefs] = useState<Photo[]>([])
+  const { prompt, refs } = props.draft
   const [adding, setAdding] = useState(false)
   const file = useRef<HTMLInputElement>(null)
   const field = useRef<HTMLTextAreaElement>(null)
@@ -198,7 +197,7 @@ export function Prompt(props: Props) {
           image.close()
         }
       }
-      setRefs([...refs, ...additions])
+      if (field.current) props.setDraft({ prompt: field.current.value, refs: [...refs, ...additions] })
     } catch (error) {
       props.error(error instanceof Error && !(error instanceof DOMException)
         ? error.message
@@ -215,7 +214,7 @@ export function Prompt(props: Props) {
       return
     }
     props.submit({ prompt: text, references: refs, mark }, field.current?.getBoundingClientRect(),
-      () => setPrompt((value) => (value === prompt ? '' : value)))
+      () => props.setDraft({ prompt: '', refs }))
   }
   return (
     <>
@@ -225,7 +224,7 @@ export function Prompt(props: Props) {
             <button
               key={i}
               title={'Remove reference ' + (i + 1)}
-              onClick={() => setRefs(refs.filter((_, n) => i !== n))}
+              onClick={() => props.setDraft({ prompt, refs: refs.filter((_, n) => i !== n) })}
             >
               <img alt={'Reference ' + (i + 1)} src={'data:' + r.mimeType + ';base64,' + r.data} />
               <X size={12} />
@@ -312,9 +311,10 @@ export function Prompt(props: Props) {
                   : 'Imagine something...'
           }
           aria-label="Image prompt"
+          autoComplete="off"
           disabled={pending}
           value={pending ? '' : prompt}
-          onChange={(e) => setPrompt(e.target.value)}
+          onChange={(e) => props.setDraft({ prompt: e.target.value, refs })}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.repeat && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault()

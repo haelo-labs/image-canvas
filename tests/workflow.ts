@@ -29,6 +29,20 @@ update.arc(120, 120, 120, 0, Math.PI * 2)
 update.fill()
 const edited = await photo(update.canvas)
 const byok = new URLSearchParams(location.search).has('byok')
+if (new URLSearchParams(location.search).has('no-storage')) {
+  Object.defineProperty(window, 'sessionStorage', {
+    get() { throw new DOMException('Storage blocked in this fixture', 'SecurityError') },
+  })
+  const guard = document.createElement('button')
+  guard.textContent = 'Check refresh warning'
+  guard.style.cssText = 'position:fixed;right:8px;bottom:2px;z-index:10;font:12px monospace'
+  guard.onclick = () => {
+    const event = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(event)
+    guard.textContent = event.defaultPrevented ? 'Warning active' : 'No warning'
+  }
+  document.body.appendChild(guard)
+}
 const drop = document.createElement('button')
 drop.textContent = 'Simulate file drop'
 drop.style.cssText = 'position:fixed;left:8px;bottom:2px;z-index:10;font:12px monospace'

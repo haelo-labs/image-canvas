@@ -23,9 +23,11 @@ Open the local URL printed in your terminal and click **Try sample**. Select the
 
 1. [Create a key in Google AI Studio](https://aistudio.google.com/apikey) for a [paid project](https://aistudio.google.com/docs/billing#setup-billing) with access to Gemini 4 Neon and Nano Banana 3. Restrict it to the Gemini API. Check [eligibility and terms](https://aistudio.google.com/docs/terms) before connecting.
 2. On a trusted HTTPS site or localhost, click the key icon beside **+** in the prompt bar. Paste the key and click **Connect**. Two model lookups check access without generating an image. If an action opened the dialog, click **Done** to review its estimated cost. Choose **Continue with AI** to approve it.
-3. Use **Disconnect** to remove or replace the key. Reloading clears it too. Save the document first.
+3. Use **Disconnect** to remove or replace the key. Reloading disconnects it too.
 
 The browser sends the key directly to Google and keeps it in page memory. Only use a browser and extensions you trust. Google bills your project for [AI actions](docs/guide.md#what-gets-sent). Moving, resizing, reordering and adjusting the camera stay local. After you move, resize or reorder a layer, deselect it to review the cost of AI relighting. Cancel to keep your edits without relighting.
+
+Refreshing the same tab can [restore your project](docs/guide.md#refresh-recovery) from an encrypted copy in this browser. The editor never saves the Google API key. **Start fresh** clears the project and its recovery copy and disconnects the key. Export a ZIP before closing the tab.
 
 [Connection help](docs/guide.md#api-key-troubleshooting) · [Self-hosting, private server mode and deployment](docs/deployment.md)
 

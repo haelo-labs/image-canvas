@@ -12,7 +12,7 @@ export function Privacy() {
   const [enabled, setEnabled] = useState(measuring)
   return <details className="privacy">
     <summary>Privacy and billing</summary>
-    <p>Documents and history live in this tab. Export a ZIP before leaving. Local edits and the prepared sample use no AI.</p>
+    <p>This browser saves an encrypted copy of your project for refresh recovery in this tab. Start fresh clears it. Export a ZIP before closing the tab.</p>
     <p>{localServer() ? 'This private development server handles Google requests using its local key.' :
       'The editor keeps your key in page memory until disconnect or reload. It goes directly to Google over HTTPS. Only use a trusted browser without extensions that can read this page.'}</p>
     <p>AI sends relevant images, masks, references, prompts, recent edits and layer details to Google. Google bills your project. Stopping a request may still incur charges.</p>
@@ -67,7 +67,7 @@ export function AISettings({ ready, change, close, done }: Props) {
     <h2 id="ai-title">{ready ? 'Google AI connected' : 'Connect Google AI'}</h2>
     {ready ? <>
       <p role="status">{local ? 'Using the private loopback server. Restart with npm run dev to disable it.' :
-        'Google lists both models for this key. It checks billing and quota when you use AI.'}</p>
+        'Google checks billing and quota when you use AI. Refreshing clears your API key for security.'}</p>
       <div className="key-actions">
         {!local && <button className="fit" onClick={() => { connection.disconnect(); change(false) }}>Disconnect</button>}
         <button className="fit primary" onClick={done}>Done</button>

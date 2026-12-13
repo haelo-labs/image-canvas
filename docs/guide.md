@@ -13,7 +13,7 @@ Choose **Try sample** to open *Last Light*. Its nine layers are ready to edit wi
 
 ![Last Light expanded into separate layers for the sky, sun, birds, mountains, lake, trees and sailboat](last-light.jpg)
 
-Hold the eye button above the prompt to compare with the original. Export a **layered ZIP** before leaving to keep your edits. History and attached references last only for the current session.
+Hold the eye button above the prompt to compare with the original. Export a **layered ZIP** before leaving to keep your edits. See [refresh recovery](#refresh-recovery) for what the browser can restore.
 
 ## API key troubleshooting
 
@@ -22,7 +22,7 @@ Follow [Use your own Gemini API key](../README.md#use-your-own-gemini-api-key) f
 | What you see | What to check |
 | --- | --- |
 | The editor asks to connect | Open the key icon. Use a [Gemini API key](https://aistudio.google.com/docs/api-key) restricted to the Gemini API. Vertex AI service accounts, OAuth tokens and application default credentials use different authentication. |
-| A key disappeared | Each page starts disconnected. Save your document before reloading. Use **Disconnect** then **Connect** to change projects. |
+| A key disappeared | Refreshing clears your key. Choose **Reconnect** in the recovery notice or use the key icon. Use **Disconnect** then **Connect** to change Google projects. |
 | Connection is unavailable | Open the static build over HTTPS or run `npm run dev` on localhost. A portable file supports offline edits only. Check that the browser allows connections to `generativelanguage.googleapis.com`. |
 | Validation or generation fails | Check the key’s restrictions, [billing](https://aistudio.google.com/docs/billing#setup-billing), quota and access to [Nano Banana 3](https://aistudio.google.com/docs/models/gemini-nano-banana-3) and [Gemini 4 Neon](https://aistudio.google.com/docs/models/gemini-4-neon). Successful model lookups cannot guarantee a particular generation will run. |
 | You want to use a private local server | Follow the [loopback instructions](deployment.md#local-development-and-self-hosting). Only the explicit `npm run dev:local` mode uses `GEMINI_API_KEY`. |
@@ -103,7 +103,14 @@ The circles follow the artwork’s bounds, excluding transparent padding. They s
 
 Both views use alpha masks and projected bounds to pick pixels from front to back. Transparent areas let clicks through. A selected object stays draggable through an overlap, even after moving behind an opaque layer. A click without dragging picks the frontmost visible object. The grabbed pixel stays inside the document. Parts extending past its edges are clipped and reappear when moved back.
 
-Edits live in memory until you close, replace or reload the document. Source files are never overwritten.
+## Refresh recovery
+
+While an image is open, the browser saves an encrypted recovery copy. Refreshing the same tab restores your last completed save, including the original file, editable layers, applied edits, selection, brush marks, prompt, references and up to 20 steps each of undo and redo. Source files are never overwritten.
+
+- **Your Google API key is never saved.** Refreshing clears it. Choose **Reconnect** to enter it again. The editor never resubmits interrupted AI requests.
+- **Start fresh** clears the project, history, drafts and recovery copy, and disconnects your key. Opening a replacement removes the previous recovery copy once the new image opens.
+- **Export a layered ZIP before closing the tab.** The recovery copy is temporary. A new tab starts empty. Private browsing, limited storage, very large files or clearing browser data can prevent recovery.
+- **Finish 3D edits before reloading.** The photo and applied results are recoverable. The 3D preview, unrendered moves and analysis data stay in memory. The browser may warn before leaving if a save or request is in progress, work is unsaved or recovery is unavailable.
 
 ## Import images
 
@@ -155,7 +162,7 @@ The manifest declares the document size in pixels. Layers are listed **back to f
 - Hidden and fully transparent layers stay in the document. Only planes containing visible pixels participate in navigation. The compositor uses normal source-over blending.
 - ZIP and SVG files have a 100 MiB input limit. ZIP documents support at most 48 layers, 8,192 pixels per side, 25 megapixels per image and 48 megapixels across native layer images. Enlarging a layer on the canvas does not increase its native pixel count. The manifest is limited to 2 MiB and extracted image data plus manifest to 128 MiB.
 
-- Exported archives can add `generated`, a `shadow` with normalized light coordinates and strength, `light` with optional reference and current RGB samples and a base64-encoded square RGBA lighting field (64, 128 or 256 pixels per side), and an `svg` flag. When true, the vector source accompanies its bitmap as `<file>.svg`. Only the current state is saved. History, references and conversation context remain in memory.
+- Exported archives can add `generated`, a `shadow` with normalized light coordinates and strength, `light` with optional reference and current RGB samples and a base64-encoded square RGBA lighting field (64, 128 or 256 pixels per side), and an `svg` flag. When true, the vector source accompanies its bitmap as `<file>.svg`. The ZIP contains the current layers. History, references and conversation context stay out of exported archives.
 
 ## Development
 

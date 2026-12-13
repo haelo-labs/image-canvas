@@ -1,6 +1,6 @@
 # Operating Image Canvas
 
-The repository is the source of truth. The same React, Canvas and Three.js editor runs locally, on an HTTPS static host and in the Sites build. A fresh editor page starts with no document and no Google connection. **Try sample** opens the bundled *Last Light* project with nine layers and a hand-prepared spatial layout. Export a layered ZIP to continue editing later. Reloading loses unsaved work.
+The repository is the source of truth. The same React, Canvas and Three.js editor runs locally, on an HTTPS static host and in the Sites build. A fresh editor page starts with no document and no Google connection. **Try sample** opens the bundled *Last Light* project with nine layers and a hand-prepared spatial layout. Export a layered ZIP to continue editing later. Refreshing the same tab can restore the last local save.
 
 ## Local development and self-hosting
 
@@ -22,12 +22,18 @@ npm run preview
 
 | Destination | Data and lifetime |
 | --- | --- |
-| Browser | Source file, working pixels, masks, layers, prompts, recent history and scene cache stay in the document session. The application writes no key or autosave to browser storage. Save exports explicitly. A ZIP can contain the artwork, layer names, placements and editable effects. |
+| Browser | The browser keeps an encrypted recovery copy of the source file, working layers, masks, draft, references and recent history. The Google API key and 3D analysis stay in memory. Save exports explicitly. A ZIP can contain the artwork, layer names, placements and editable effects. |
 | Google | Connect performs two [model metadata lookups](https://aistudio.google.com/api-reference/models/get-model). AI submissions send the necessary rendered images, references, guides, prompts, recent notes and structured layer or scene details. See [what gets sent](guide.md#what-gets-sent). [Google's usage policies](https://aistudio.google.com/docs/usage-policies) describe 55 days of abuse-monitoring retention for prompts, context and responses. Avoid sensitive material. |
 | Sites Worker | Serves compiled resources, an owner report and optional aggregate metrics. No photo upload route, AI proxy, private file URLs, object bucket, user projects, third-party scripts or Google key. Individual Google requests never traverse the Worker. |
 | Sites database | Native SQL binding `DB` holds daily totals and expiring write guards. No photo, prompt, key, email, raw address or individual event history is part of the schema. See [measurement](#measurement). |
 
 The original local server had no durable storage. Its Google request builder and response validator now live in [server/google.ts](../server/google.ts) with image checks in [server/images.ts](../server/images.ts). Both transports use the same fixed tasks, models, constrained schemas and sanitized error messages. The private development transport still supports multipart layers. Browsers unpack Google's JSON directly. The hosted backend accepts only strictly validated anonymous counts when enabled and serves reports after authorization. It cannot issue a Google request on someone else's behalf.
+
+### Local refresh recovery
+
+The [recovery store](../src/document/recovery.ts) uses AES-GCM with a fresh random IV per record. IndexedDB holds encrypted assets and a snapshot. The current tab’s session storage holds a random project identifier and encryption key, a pending-save flag and a reconnect flag. The Google credential is excluded. [Snapshot encoding](../src/document/snapshot.ts) shares unchanged artwork across edits and retains up to 20 steps each way. A single recovery asset is limited to 100 MiB.
+
+Start fresh revokes the tab handle immediately and deletes that project’s records. A successful replacement also removes the old project. Only a reload attempts recovery. Later visits clean up encrypted records inactive for 24 hours. Browser session restore and storage eviction can affect availability. The encryption protects leftover records when the tab secret is gone. Code with access to the open tab can still read its project. Export a layered ZIP for long-term storage.
 
 ### Google connection and safeguards
 
@@ -99,7 +105,7 @@ The database keeps UTC day, allowlisted name, result, duration bucket and total 
 ## Release checks
 
 1. Run the commands above, `npm audit` and `git diff --check`. Inspect the production output against any local secret values without printing them. Never put API keys in test fixtures. `npm test` exercises both request transports, independent connection state, sanitization, deadlines, duplicate rejection, local SQLite persistence, reporting, authorization and collector failure.
-2. Run `npm run dev` and use `/tests/browser.html?large` for real browser image and ZIP checks. `/tests/workflow.html?byok` simulates model metadata, generation, decomposition and relighting. Enter the test string `simulated-key-for-ui-checks` only on this fixture. Move a sample layer and deselect it. Verify **Connect** → **Done** opens the relight estimate, cancellation keeps the new position and approval sends one simulated render. Check disconnect and reload. Use `/tests/workflow.html` without the query for simulated scene reconstruction and rendering. Test pages are absent from production.
+2. Run `npm run dev` and use `/tests/browser.html?large` for real browser image and ZIP checks. `/tests/workflow.html?byok` simulates model metadata, generation, decomposition and relighting. Enter the test string `simulated-key-for-ui-checks` only on this fixture. Move a sample layer and deselect it. Verify **Connect** → **Done** opens the relight estimate, cancellation keeps the new position and approval sends one simulated render. Check that refresh restores the image and draft, leaves the key field empty and makes no AI calls. Confirm Start fresh clears the project and connection across another reload. Use `?byok&no-storage` to test the fallback warning. Use `/tests/workflow.html` without the query for simulated scene reconstruction and rendering. Test pages are absent from production.
 3. On the private Site confirm signed-out visitors encounter the gate. Check an authenticated owner's editor and report. Verify a non-owner cannot obtain statistics. Exercise the sample, 3D controls, repositioning, imports and exports. Recheck the database after an update. Use local fixtures for analytics tests to keep production clean.
 4. With an explicitly authorized test project, verify both model lookups and a bounded real generation. Check actual Google invoices and the deployed origin's CORS and key restrictions. Verify that no AI or photo data goes to the Site. Avoid retaining traces containing headers, image bytes or prompts.
 5. For `imagecanvas.app`, copy only current records from Sites → Domains. Add verification TXT records first. Recheck for extra certificate validation instructions. Replace conflicting apex address records only at the planned cutover. Preserve mail, other TXT records and subdomains. Refresh the domain status, verify external resolution and a valid HTTPS certificate, then recheck the owner gate.

@@ -37,6 +37,8 @@ test('metadata checks both models and per-page keys never appear in URLs or payl
   })
   const a = createConnection(), b = createConnection()
   await a.connect(key)
+  assert.equal(a.redact('Draft ' + key + ' ' + key), 'Draft [redacted] [redacted]')
+  assert.equal(a.redact('A winter landscape'), 'A winter landscape')
   assert.deepEqual(calls, [[models + planner,key],[models + imageModel,key]])
   assert(!b.connected())
   await b.connect(otherKey)
@@ -45,6 +47,7 @@ test('metadata checks both models and per-page keys never appear in URLs or payl
     [models+imageModel+':generateContent', key], [models+imageModel+':generateContent',otherKey],
   ])
   a.disconnect()
+  assert.equal(a.redact('AIza' + 'x'.repeat(35)), '[redacted]')
   assert(!a.connected())
   assert(b.connected())
   await assert.rejects(a.run(edit, signal), /API key/)

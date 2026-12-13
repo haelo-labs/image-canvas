@@ -48,30 +48,42 @@ const samePlacement = (a: Layer, b: Layer) => a.id === b.id && a.image === b.ima
   a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
 
 export type SettlePlacement = (current: ImageDocument, changes: Map<string, ImageDocument>) => void
+export type CanvasHistory = {
+  original: ImageDocument
+  past: ImageDocument[]
+  future: ImageDocument[]
+  selected: string | null
+  camera: ReturnType<typeof initialCamera>
+}
 
-export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: ImageDocument,
+export function bindCanvas(host: HTMLDivElement, scene: Renderer, initial: ImageDocument,
   onChange: (doc: ImageDocument, previous: ImageDocument, moved?: string) => void, onInfo: (info: ViewInfo) => void,
   showPicker: (picker: Picker | null) => void = () => {},
-  settle?: SettlePlacement) {
+  settle?: SettlePlacement, restored?: CanvasHistory, onPaint?: () => void) {
   // Coalesce all releases until selection leaves the layer or the stack closes.
   const placements = new Map<string, ImageDocument>()
   let wasExpanded = false
-  let doc = original
-  let camera = initialCamera()
+  const original = restored?.original ?? initial
+  let doc = initial
+  let camera = restored ? { ...restored.camera } : initialCamera()
   let count = scene.layers.length
   const touches = new Map<number, Point>()
   const idleListeners = new Set<() => void>()
   let brush: Brush | null = null
-  let selected: string | null = null
+  let selected: string | null = restored?.selected ?? null
   let gesture: Gesture | null = null
   let pointer: Point | null = null
   let move: Move | null = null
   let preview: ImageDocument | null = null
   // Snapshots share the decoded images. A drag adds just one history entry.
-  const past: ImageDocument[] = []
-  const future: ImageDocument[] = []
+  const past = restored?.past.slice() ?? []
+  const future = restored?.future.slice() ?? []
+  function snapshot(): CanvasHistory {
+    return { original, past: past.slice(-20), future: future.slice(-20), selected,
+      camera: { ...camera, open: spreadGoal ?? camera.open, travel: travelGoal } }
+  }
   let space = false
-  let travelGoal = 0
+  let travelGoal = camera.travel
   let spreadGoal: number | null = null
   let frame = 0
   let lastTime = 0
@@ -111,7 +123,7 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
       hasGrip: !scene.grip.hidden,
       id: layers[index]?.id, canUndo: !!past.length, canRedo: !!future.length,
       selection: layers[index]?.name, slot: move ? Math.round(move.slot) : index,
-      count, moving: !!move || !!preview,
+      count, moving: !!move || !!preview || gesture?.intent.kind === 'paint',
       dimensions: box ? `${Math.round(box.width)} × ${Math.round(box.height)} px` : undefined,
     }
     const key = JSON.stringify(info)
@@ -135,6 +147,7 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
     if (!frame) frame = requestAnimationFrame(render)
   }
   function cancel() {
+    if (gesture?.intent.kind === 'paint') onPaint?.()
     gesture = null
     move = null
     preview = null
@@ -189,7 +202,7 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
     travelGoal = clamp(travelGoal - delta / 180, -limit, limit)
     invalidate()
   }
-  const owned = new Set(doc.layers.map(l => l.image))
+  const owned = new Set([original, doc, ...past, ...future].flatMap(d => d.layers.map(l => l.image)))
   function collect() {
     // Keep at least one coherent undo, even for two very large snapshots.
     const live = new Set<ImageBitmap>()
@@ -599,7 +612,7 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
     camera.open = 0
     fit()
   }
-  return { fit, collapse, viewBox, finishPlacement, get original() { return original }, toggle, select, arrange, position, replace, whenIdle, undo, setBrush,
+  return { fit, collapse, viewBox, snapshot, finishPlacement, get original() { return original }, toggle, select, arrange, position, replace, whenIdle, undo, setBrush,
     get composite() { return scene.composite },
     beginSpread: (e: PointerEvent) => down(e, true), destroy() {
     controller.abort()

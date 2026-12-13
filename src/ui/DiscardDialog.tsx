@@ -33,7 +33,9 @@ export function DiscardDialog({ action, cancel, discard }: Props) {
       <p id="discard-detail">
         {spatial
           ? 'Your unrendered changes will be lost. The image in the editor will stay as it was.'
-          : 'This clears the current image and its edit history. Export a copy first to keep your work.'}
+          : action === 'fresh'
+            ? 'This clears your project and recovery copy. It also disconnects your API key. Export a ZIP first to keep your work.'
+            : 'This clears the current image and its edit history. Export a copy first to keep your work.'}
       </p>
       <div>
         <button onClick={cancel}>Keep editing</button>

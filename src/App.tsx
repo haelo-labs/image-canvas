@@ -3,7 +3,9 @@ import { Box, Brush, Eye, RefreshCw, Layers, LoaderCircle, Scan, X, Undo2, Redo2
 import { dispose, importFile, type ImportedDocument } from './document/import.ts'
 import type { ImageDocument } from './document/model.ts'
 import { createRenderer, prepare } from './canvas/renderer.ts'
-import { bindCanvas, type Picker, type SettlePlacement, type ViewInfo } from './canvas/interactions.ts'
+import { bindCanvas, type CanvasHistory, type Picker, type SettlePlacement, type ViewInfo } from './canvas/interactions.ts'
+import { createRecovery } from './document/recovery.ts'
+import { encodeWorkspace, decodeWorkspace, type Draft } from './document/snapshot.ts'
 import { DropSymbol } from './ui/DropSymbol.tsx'
 import { configured, localServer, needsStep, upscale } from './ai/client.ts'
 import { prepareRelight } from './ai/relight.ts'
@@ -15,6 +17,7 @@ import { changeText } from './document/svg.ts'
 import { Export } from './ui/Export.tsx'
 import { BrushControls, Prompt, type Mark } from './ui/Prompt.tsx'
 import { DiscardDialog } from './ui/DiscardDialog.tsx'
+import { useUnloadWarning } from './ui/useUnloadWarning.ts'
 import { Help } from './ui/Help.tsx'
 import { LayerPicker } from './ui/LayerPicker.tsx'
 import { LayerOrder } from './ui/LayerOrder.tsx'
@@ -40,6 +43,7 @@ type Session = {
   edited?: boolean
   reveal: boolean
   assets?: ReturnType<typeof prepare>
+  restored?: CanvasHistory
 }
 
 function Hint({ info, editor }: { info: ViewInfo; editor: ReturnType<typeof bindCanvas> | null }) {
@@ -108,6 +112,13 @@ export default function App() {
   const hostRef = useRef<HTMLDivElement>(null)
   const controller = useRef<ReturnType<typeof bindCanvas> | null>(null)
   const [session, setSession] = useState<Session | null>(null)
+  const [recovery] = useState(() => createRecovery())
+  const [restoring, setRestoring] = useState(true)
+  const [restoreFailed, setRestoreFailed] = useState(false)
+  const [restored, setRestored] = useState<{ reconnect: boolean; pending: boolean }>()
+  const [saving, setSaving] = useState<'pending' | 'failed'>()
+  const [draft, setDraft] = useState<Draft>({ prompt: '', refs: [] })
+  const leaving = useRef(false)
   const [info, setInfo] = useState<ViewInfo | null>(null)
   const [picker, setPicker] = useState<Picker | null>(null)
   const [dragging, setDragging] = useState(false)
@@ -119,6 +130,7 @@ export default function App() {
   const [charge, setCharge] = useState<Charge>()
   const [placement, setPlacement] = useState<{ doc: ImageDocument; changes: Map<string, ImageDocument> }>()
   function openSettings() {
+    setRestored(undefined)
     count('settings')
     setSettings(true)
   }
@@ -174,6 +186,7 @@ export default function App() {
     if (saved) discard(saved.result.doc, saved.base)
   }
   function cancel() {
+    setRestored(undefined)
     approval.current?.decline()
     setStage(undefined)
     setOriginal(false)
@@ -189,22 +202,46 @@ export default function App() {
 
   useEffect(() => {
     void configured().then(setReady)
+    let disposed = false
+    const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
+    void recovery.restore(decodeWorkspace, navigation?.type === 'reload').then(saved => {
+      if (!saved || disposed) return
+      const { result, reconnect, pending } = saved
+      const { document, original, generated, edited, history } = result
+      setSession({ document, original, generated, edited, restored: history, reveal: false,
+        generation: crypto.randomUUID(), assets: prepare(document) })
+      setDraft(result.draft)
+      setBrush(result.brush)
+      setMark(result.mark)
+      setBlank(result.blank)
+      setRestored({ reconnect, pending })
+    }).catch(() => {
+      if (disposed) return
+      // A temporary storage or memory error must not destroy the last save.
+      setRestoreFailed(true)
+      setError('Couldn’t restore your project. Refresh to retry or open a saved copy.')
+    }).finally(() => { if (!disposed) setRestoring(false) })
     const hide = () => {
+      leaving.current = true
       connection.disconnect()
       setReady(false)
       setSettings(false)
       setPlacement(undefined)
       cancel()
     }
+    const show = () => { leaving.current = false }
     window.addEventListener('pagehide', hide)
+    window.addEventListener('pageshow', show)
     return () => {
+      disposed = true
       window.removeEventListener('pagehide', hide)
+      window.removeEventListener('pageshow', show)
       connection.disconnect()
       approval.current?.decline()
       active.current?.abort()
       clearResult()
     }
-  }, [])
+  }, [recovery])
 
   useEffect(() => {
     if (info?.expanded) count('expanded')
@@ -235,7 +272,7 @@ export default function App() {
   }, [placement, sessionDoc, running, busy, settings, charge, pendingReset, spatial, original, error])
 
   useLayoutEffect(() => {
-    if (!session) return
+    if (!session || restoring) return
     const host = hostRef.current!
     const renderer = createRenderer(host, session.document, session.assets!)
     session.assets = undefined
@@ -254,18 +291,45 @@ export default function App() {
       setInfo,
       setPicker,
       settlePlacement,
+      session.restored,
+      () => setMark(current => current && { ...current }),
     )
+    session.restored = undefined
     if (session.reveal) editor.toggle()
     controller.current = editor
     return () => {
       editor.destroy()
       controller.current = null
     }
-  }, [session])
+  }, [session, restoring])
 
   useLayoutEffect(() => {
     controller.current?.setBrush(mark ? { ...brush, canvas: mark.canvas } : null)
-  }, [mark, brush, session])
+  }, [mark, brush, session, restoring])
+
+  useLayoutEffect(() => {
+    if (restoring || !session || leaving.current) return
+    const editor = controller.current!
+    let stale = false
+    setSaving('pending')
+    const work = {
+      document: session.document, original: session.original, generated: session.generated,
+      edited: session.edited, history: editor.snapshot(), blank, mark, brush, draft,
+    }
+    void recovery.save(attach => encodeWorkspace(work, attach, connection.redact), connection.connected()).then(
+      () => { if (!stale) setSaving(undefined) },
+      () => { if (!stale) setSaving('failed') },
+    )
+    return () => { stale = true }
+  }, [restoring, recovery, session, session?.document, blank, mark, brush, draft, ready, info?.id, info?.expanded, info?.zoom])
+
+  useUnloadWarning(!!session && (!!saving || running || !!pendingResult.current || !!info?.moving))
+
+  useEffect(() => {
+    if (!restored) return
+    const timer = setTimeout(() => setRestored(undefined), 9000)
+    return () => clearTimeout(timer)
+  }, [restored])
 
   function markArea(kind?: Mark['kind']) {
     cancel()
@@ -346,6 +410,9 @@ export default function App() {
 
   function showDocument({ original, ...document }: ImportedDocument, generated = false, reveal = false) {
     const assets = prepare(document)
+    if (session || restoreFailed) void recovery.clear().catch(() => {})
+    setRestoreFailed(false)
+    if (!generated) setDraft({ prompt: '', refs: [] })
     setInfo(null)
     setPicker(null)
     setBlank(false)
@@ -508,7 +575,8 @@ export default function App() {
   }
   function requestReset(next: 'fresh' | File) {
     if (busy) return
-    if (session && (session.generated || session.edited || mark || active.current || pendingResult.current))
+    if (restoreFailed || session && (next === 'fresh' || session.generated || session.edited ||
+        mark || draft.prompt || draft.refs.length || active.current || pendingResult.current))
       setPendingReset(next)
     else resetDocument(next)
   }
@@ -516,6 +584,15 @@ export default function App() {
     setPendingReset(null)
     if (next !== 'fresh') return void load(next)
     cancel()
+    connection.disconnect()
+    setReady(localServer())
+    setSettings(false)
+    setSaving(undefined)
+    setRestoreFailed(false)
+    void recovery.clear().catch(() => setError('The recovery data couldn’t be deleted. Clear this site’s data in your browser.'))
+    setDraft({ prompt: '', refs: [] })
+    setBrush({ radius: 18, erase: false })
+    setSpatialEditor(undefined)
     setMark(undefined)
     setBlank(false)
     setWorkspace((value) => value + 1)
@@ -583,6 +660,7 @@ export default function App() {
     requestReset(e.dataTransfer.files[0])
   }
 
+  if (restoring) return <main className="loading" role="status"><LoaderCircle size={20} /> Restoring…</main>
   return (
     <main
       className={`app${dragging ? ' dragging' : ''}${sessionDoc ? ' editing' : ''}${info?.overlay ? ' zoomed' : ''}`}
@@ -684,20 +762,17 @@ export default function App() {
                 <Box size={16} /><span>Spatial edit</span>
               </button>
               <Export doc={sessionDoc} original={session?.original} layer={layer} run={save} ready={ready} busy={running} />
-              <button
-                className="fit start-fresh"
-                title="Start fresh"
-                aria-label="Start fresh"
-                onClick={() => requestReset('fresh')}
-                disabled={busy}
-              >
-                <RefreshCw size={16} /> <span>Start fresh</span>
-              </button>
             </>
           ) : (
             <button className="sample" onClick={() => load()} disabled={busy}>
               <img src={thumb} alt="" />
               Try sample
+            </button>
+          )}
+          {(session || restoreFailed) && (
+            <button className="fit start-fresh" title="Start fresh" aria-label="Start fresh"
+              onClick={() => requestReset('fresh')} disabled={busy}>
+              <RefreshCw size={16} /> <span>Start fresh</span>
             </button>
           )}
         </div>
@@ -708,6 +783,7 @@ export default function App() {
         setSettings(false)
       }} change={value => {
         retry.current = null
+        if (value) setDraft(current => ({ ...current, prompt: connection.redact(current.prompt) }))
         setReady(value)
         setError('')
       }} />}
@@ -748,6 +824,17 @@ export default function App() {
         </div>
       )}
       <div className="dock">
+        {saving === 'failed' && !error && !running && (
+          <div className="notice" role="alert">Can’t save in this tab. Export a ZIP before refreshing.</div>
+        )}
+        {restored && !running && !error && saving !== 'failed' && (
+          <div className="notice" role="status">
+            <span>{restored.pending ? 'Last save restored. Recent changes may be missing.' : 'Work restored.'}
+              {restored.reconnect && !ready && ' Your API key was cleared for security.'}</span>
+            {restored.reconnect && !ready && <button onClick={openSettings}>Reconnect</button>}
+            <button aria-label="Dismiss recovery notice" onClick={() => setRestored(undefined)}><X size={14} /></button>
+          </div>
+        )}
         {error && (
           <div className="error" inert={original} role="alert">
             {error}
@@ -797,7 +884,11 @@ export default function App() {
         {info && sessionDoc && !stage && !(mark && running) && (
           <div className="canvas-tools">
             {mark ? (
-              <BrushControls mark={mark} brush={brush} setBrush={setBrush} cancel={cancel} exit={() => markArea()} inert={original} />
+              <BrushControls mark={mark} brush={brush} setBrush={setBrush} clear={() => {
+                cancel()
+                mark.canvas.getContext('2d')!.clearRect(0, 0, mark.canvas.width, mark.canvas.height)
+                setMark({ ...mark })
+              }} exit={() => markArea()} inert={original} />
             ) : (
               <>
                 <button
@@ -844,6 +935,8 @@ export default function App() {
         )}
         <Prompt
           key={session && !session.generated ? session.generation : workspace}
+          draft={draft}
+          setDraft={next => setDraft({ ...next, prompt: connection.redact(next.prompt) })}
           open={open}
           doc={sessionDoc}
           layer={mark ? undefined : layer}

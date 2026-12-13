@@ -616,6 +616,24 @@ test('reversed and undone placements do not start a lighting pass', t => {
   assert.equal(batches.length, 0)
 })
 
+test('a recovery snapshot bounds both history stacks without pruning live undo or redo', t => {
+  const { editor, flush } = setup(t)
+  editor.select('b')
+  for (let x = 1; x <= 50; x++) editor.position('b', { x })
+  for (let i = 0; i < 25; i++) editor.undo()
+  flush()
+  const copy = editor.snapshot()
+  assert.equal(copy.original, editor.original)
+  assert.equal(copy.selected, 'b')
+  assert.equal(copy.past.length, 20)
+  assert.equal(copy.future.length, 20)
+  assert.equal(copy.past.at(-1)?.layers[1].x, 24)
+  assert.equal(copy.future.at(-1)?.layers[1].x, 26)
+  for (let i = 0; i < 25; i++) editor.undo(true)
+  assert.equal(editor.snapshot().past.at(-1)?.layers[1].x, 49)
+  assert.equal(copy.future.length, 20)
+})
+
 test('even a one-pixel transform on a single image settles once, without a local lighting edit', t => {
   const { editor, flush, batches, state, send } = setup(t, 1)
   editor.select('a')

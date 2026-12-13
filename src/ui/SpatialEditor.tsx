@@ -19,6 +19,7 @@ import {
 import type { Change } from '../ai/edit.ts'
 import type { ImageDocument } from '../document/model.ts'
 import { DiscardDialog } from './DiscardDialog.tsx'
+import { useUnloadWarning } from './useUnloadWarning.ts'
 import {
   changes,
   constrain,
@@ -85,6 +86,7 @@ export function SpatialEditor({ doc, source, close, apply, confirmRender }: Prop
     unavailable: 'Review unavailable',
   }[review]
   const changed = !!framing || !!(model && changes(model, positions).length)
+  useUnloadWarning(changed || composing || (!model && !error && !prepared(doc)))
 
   function update(edit: (current: Snapshot) => Snapshot) {
     setError('')

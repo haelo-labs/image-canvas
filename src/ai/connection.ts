@@ -113,6 +113,12 @@ export function createConnection() {
       if (current === lifetime) busy = false
     }
   }
-  return { connect, disconnect, connected: () => !!key, run }
+  // An accidental paste into a draft must not put a credential in recovery.
+  // The key stays private to this closure.
+  function redact(text: string) {
+    const clean = key ? text.replaceAll(key, '[redacted]') : text
+    return clean.replace(/AIza[\w-]{35}|AQ\.[\w.-]{20,}/g, '[redacted]')
+  }
+  return { connect, disconnect, connected: () => !!key, run, redact }
 }
 export const connection = createConnection()

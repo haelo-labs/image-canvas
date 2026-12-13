@@ -18,6 +18,8 @@ import { frameBox, projectBox, reconstruct, shotProjection } from '../src/spatia
 import { fixture, paintDepth } from './fixtures/spatial.ts'
 import { openPhoto } from '../src/document/photo.ts'
 import { setLayerPosition } from '../src/document/model.ts'
+import { createRecovery } from '../src/document/recovery.ts'
+import { decodeWorkspace, encodeWorkspace, type Workspace } from '../src/document/snapshot.ts'
 import { changeText, openSVG, sanitizeSVG, textStyle } from '../src/document/svg.ts'
 import type { RequestData, Result } from '../src/ai/protocol.ts'
 
@@ -137,6 +139,62 @@ async function checkCameraImport() {
   }
 }
 
+async function recoveryChecks(work: Workspace) {
+  const slot = 'image-canvas-test-' + crypto.randomUUID()
+  const first = createRecovery(slot)
+  const second = createRecovery(slot)
+  const capture = (canvas: Workspace) => first.save(attach => encodeWorkspace(canvas, attach), true)
+  try {
+    await capture(work)
+    const raw = sessionStorage.getItem(slot)!
+    check(!raw.includes(work.draft.prompt) && Object.keys(JSON.parse(raw)).sort().join() === 'id,pending,reconnect,secret',
+      'the tab handle contains only a random project identifier and secret plus two flags')
+    const duplicated = slot + '-duplicate'
+    sessionStorage.setItem(duplicated, raw)
+    check(!await createRecovery(duplicated).restore(decodeWorkspace, false) && !sessionStorage.getItem(duplicated),
+      'a newly opened tab ignores a copied handle and leaves the original intact')
+    const saved = await second.restore(decodeWorkspace)
+    if (!saved) throw new Error('Missing saved project')
+    const { document, history, draft, mark, brush } = saved.result
+    check(saved.reconnect && !saved.pending && same(flatten(work.document), flatten(document)) &&
+      history.original.layers[0].image === document.layers[0].image &&
+      history.future.length === 1 && history.past.length === 1 && history.selected === work.history.selected &&
+      history.camera.zoom === 2 && textStyle(document.layers[3])?.content === 'Summer',
+      'encrypted recovery preserves SVG, placements, original, undo, redo, shared artwork and selection')
+    check(mark && same(mark.canvas, work.mark!.canvas) && brush.erase && brush.radius === 27 &&
+      draft.prompt === work.draft.prompt && draft.refs[0].data === work.draft.refs[0].data,
+      'brush marks, tool settings, references and draft text survive recovery')
+    const broken = second.save(attach => {
+      attach({}, async () => { throw new Error('Failed to encode') })
+      return ''
+    }, false)
+    await broken.catch(() => {})
+    const previous = await createRecovery(slot).restore(decodeWorkspace)
+    check(previous?.pending && !previous.reconnect && previous.result.draft.prompt === draft.prompt,
+      'a failed write keeps the last committed snapshot and signals that it is stale')
+    let clearing: Promise<void> | undefined
+    await second.save(attach => {
+      attach({}, async () => {
+        clearing = second.clear()
+        return new Blob(['late image'])
+      })
+      return 'in flight'
+    }, false)
+    await clearing
+    check(!sessionStorage.getItem(slot) && !await createRecovery(slot).restore(decodeWorkspace),
+      'reset revokes recovery even while an image is being encoded')
+    sessionStorage.setItem(slot, raw)
+    let removed = false
+    try { await createRecovery(slot).restore(decodeWorkspace) } catch { removed = true }
+    check(removed, 'reset removes the stored snapshot as well as its tab handle')
+    for (const project of [saved.result, previous?.result]) {
+      if (!project) continue
+      for (const d of [project.document, project.history.original, ...project.history.past, ...project.history.future])
+        dispose(d)
+    }
+  } finally { await first.clear() }
+}
+
 async function run() {
   if (new URLSearchParams(location.search).has('large')) await checkCameraImport()
   const status = await fetch('/api/canvas', {
@@ -194,6 +252,14 @@ async function run() {
   fg.clearRect(90, 120, 20, 20)
   const background = await photo(bg.canvas),
     object = await photo(fg.canvas)
+  const mask = surface(edited.width, edited.height)
+  mask.fillRect(10, 20, 45, 50)
+  await recoveryChecks({
+    document: edited, generated: false, edited: true, blank: false,
+    history: { original: doc, past: [doc], future: [edited], selected: title.id, camera: { ...initialCamera(), zoom: 2 } },
+    draft: { prompt: 'A new poster', refs: [object] },
+    mark: { kind: 'strict', canvas: mask.canvas }, brush: { radius: 27, erase: true },
+  })
   const requests: RequestData[] = []
   function references(request: RequestData, fixed: number) {
     const projection = request.task === 'reframe' && request.prompt.includes('Image 3 is a partial projection')
