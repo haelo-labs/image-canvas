@@ -47,6 +47,7 @@ type Session = {
 }
 
 function Hint({ info, editor }: { info: ViewInfo; editor: ReturnType<typeof bindCanvas> | null }) {
+  const touch = useRef<{ id: number; x: number; dragging: boolean } | null>(null)
   if (info.dimensions)
     return (
       <>
@@ -83,13 +84,34 @@ function Hint({ info, editor }: { info: ViewInfo; editor: ReturnType<typeof bind
           className="spread"
           aria-label={info.expanded ? 'Collapse layers' : 'Expand layers'}
           title="Click to toggle or drag left or right to adjust separation"
-          onPointerDown={(e) => editor?.beginSpread(e.nativeEvent)}
+          onPointerDown={(e) => {
+            if (!e.isPrimary) return
+            // Keep touch capture on the button so a tap produces a native click.
+            if (e.pointerType === 'touch') {
+              e.currentTarget.setPointerCapture(e.pointerId)
+              touch.current = { id: e.pointerId, x: e.clientX, dragging: false }
+            } else {
+              touch.current = null
+              editor?.beginSpread(e.nativeEvent)
+            }
+          }}
+          onPointerMove={(e) => {
+            const swipe = touch.current
+            if (!swipe || swipe.id !== e.pointerId) return
+            const delta = swipe.x - e.clientX
+            if (!swipe.dragging && Math.abs(delta) < 8) return
+            swipe.dragging = true
+            swipe.x = e.clientX
+            editor?.expand(delta)
+          }}
+          onPointerCancel={() => { touch.current = null }}
           onClick={(e) => {
-            if (e.detail === 0) editor?.toggle()
+            if (e.detail === 0 || (touch.current && !touch.current.dragging)) editor?.toggle()
+            touch.current = null
           }}
         >
           <Layers size={15} />
-          {info.expanded ? 'Collapse layers' : `Expand ${info.count} layers`}
+          <span>{info.expanded ? 'Collapse' : 'Expand'}<span className="layer-count">{info.expanded ? ' layers' : ` ${info.count} layers`}</span></span>
         </button>
       )}
       {!info.moving && (

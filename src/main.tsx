@@ -9,7 +9,7 @@ const supported = typeof createImageBitmap === 'function' && typeof HTMLDialogEl
   typeof ResizeObserver !== 'undefined' && typeof crypto?.randomUUID === 'function' &&
   typeof AbortSignal.any === 'function' && typeof AbortSignal.timeout === 'function' &&
   !!document.createElement('canvas').getContext('2d')
-const small = matchMedia('(pointer:coarse) and (max-width: 374px)').matches
+const small = matchMedia('(pointer:coarse) and (max-width: 319px)').matches
 startMetrics()
 createRoot(document.getElementById('root')!).render(
   supported && !small ? <App /> :

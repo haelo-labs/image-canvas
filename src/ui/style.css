@@ -536,8 +536,6 @@ p { color: #b5b5bf; margin: 10px 0 0 }
   header { top: max(16px, env(safe-area-inset-top)) }
   .brand { gap: 8px; font-size: 15px }
   .brand img { width: 23px; height: 23px }
-  .sample { padding: 0 11px 0 5px; font-size: 12px; height: 34px; gap: 7px }
-  .sample img { height: 21px; width: 28px }
   .atmosphere { width: min(142vw, 82vh) }
   .headline { font-size: clamp(19px, 5.6vw, 25px) }
   .formats { font-size: 13px }
@@ -548,9 +546,7 @@ p { color: #b5b5bf; margin: 10px 0 0 }
   .generation .stop span, .tip { display: none }
   .generation button.stop { width: 40px; padding: 0 }
   .canvas-tools { margin-bottom: -4px }
-  .hint { font-size: 12px; gap: 6px; padding-inline: 8px; margin-inline: 1px }
   .hint strong { max-width: 35vw }
-  .spread { flex-shrink: 0 }
   .sheet { padding: 22px }
 }
 @media (max-height: 550px) {
@@ -568,12 +564,11 @@ p { color: #b5b5bf; margin: 10px 0 0 }
 }
 @media (max-width: 430px) {
   .sample img { display: none }
-  .sample { padding: 0 10px }
+  .sample { padding-left: 14px }
 }
 @media (max-width: 380px) {
   .app:not(.editing) .brand { gap: 5px }
   .wordmark { font-size: clamp(12px, 4vw - 1px, 14px) }
-  .sample { padding: 0 6px }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important }
@@ -735,34 +730,76 @@ dialog.discard { color-scheme: dark; color: #f7f7f9; text-align: left }
   .actions { gap: 5px }
   :is(.actions, .export) > .fit { padding-inline: 10px }
 }
-@media (max-width: 710px) {
-  header { gap: 6px; left: 12px; right: 12px }
-  .actions { gap: 1px }
-  :is(.actions, .export) > .fit, .actions > .icon { width: 36px; padding: 0 }
-  :is(.actions, .export) > .fit:not(:hover) { background: none; border-color: transparent }
-  .export summary span { display: none }
+@media (max-width: 710px), (pointer: coarse) and (max-width: 960px) and (max-height: 540px) {
+  .app {
+    --bar-top: max(clamp(4px, 1.5dvh, 14px), env(safe-area-inset-top));
+    --bar-gap: 24px;
+  }
+  header {
+    top: var(--bar-top);
+    left: max(14px, env(safe-area-inset-left));
+    right: max(14px, env(safe-area-inset-right));
+    gap: var(--bar-gap) 6px;
+  }
+  header:has(.view-controls) { grid-template-columns: minmax(0, 1fr) auto }
+  .actions { grid-area: 1 / 2; gap: 2px }
+  .sample { height: 44px; font-size: 14px; padding-right: 14px }
+  .view-controls {
+    grid-area: 2 / 1 / auto / -1;
+    justify-self: center;
+    border: 0;
+  }
+  .view-controls .fit-view { height: 44px; padding-inline: 12px; font-size: 14px }
+  .view-controls .icon, .actions > .icon, .actions > .fit, .export > summary.fit,
+  .canvas-tools .icon, .brush-controls button {
+    width: 44px;
+    height: 44px;
+    flex: none;
+    padding: 0;
+  }
+  .actions > .icon, .actions > .fit, .export > summary.fit {
+    border: 0;
+    background: none;
+    color: #e2e2e6;
+  }
+  .actions > .icon:not(:disabled):hover { background: none }
+  .actions > .fit:disabled { opacity: .45 }
+  .actions > .fit span, .export summary span, .tip { display: none }
+  .zoomed .actions { margin: 0; padding: 0 }
+  .actions > button:not(.sample) svg, .export summary svg, .view-controls .icon svg,
+  .canvas-tools .icon svg { width: 21px; height: 21px }
+  .fit-view svg, .brush-controls svg, .spread svg { width: 19px; height: 19px }
+  .export .popover button, .layer-picker button { min-height: 44px }
+
+  /* Match the original comparison frame to the space below both header rows. */
+  .editing :is(.workspace, .render-stage) {
+    top: calc(var(--bar-top) + 88px + var(--bar-gap));
+    bottom: calc(var(--bottom) + 116px);
+  }
+  .canvas-tools { border-radius: 26px }
+  .hint { font-size: 14px; padding-inline: 9px; gap: 6px; margin-inline: 1px }
+  .spread, .layer-order summary {
+    min-height: 44px;
+    margin-block: -11px;
+    padding-block: 0;
+  }
+  .spread { flex-shrink: 0 }
+  .spread:hover { text-decoration: none }
+  .original-hold { touch-action: none; -webkit-touch-callout: none }
+  .layer-order summary { min-width: 44px; justify-content: center }
+  .hint:has(.layer-order) .layer-count { display: none }
+  .brush-controls { padding-right: 2px; gap: 0; margin: 0 }
+  .brush-controls input { height: 44px; margin: 0 2px }
+  .brush-controls:has(span) { flex-wrap: wrap; justify-content: center }
+  .brush-controls span { flex-basis: 100%; text-align: center; margin: 4px 0 0 }
 }
 @media (max-width: 540px) {
   .wordmark span { display: block }
   header:has(.view-controls) .wordmark { font-size: 13px }
-  .view-controls .fit-view { padding-inline: 7px }
-  .view-controls .icon { width: 32px }
-  .editing header { left: 6px; right: 6px; gap: 3px }
-  .editing .actions { gap: 0 }
-  :is(.actions, .export) > .fit, .actions > .icon { width: clamp(30px, 8.15vw, 36px) }
-  .zoomed .actions { margin: 0; padding: 0 }
-}
-@media (max-width: 470px) {
-  .fit-view svg { display: none }
-  .view-controls .fit-view { padding-inline: 3px; margin-left: 2px; font-size: 12px }
-  .view-controls .icon { width: 30px }
-  .fit-view span { width: 39px }
 }
 @media (max-width: 374px) {
-  .editing .file-name, header:has(.view-controls) .wordmark { display: none }
-  .editing header { left: 3px; right: 3px; gap: 1px }
-  .editing :is(.actions, .export) > .fit, .editing .actions > .icon, .view-controls .icon { width: 26px }
-  .fit-view span { width: 35px }
+  .hint:has(.layer-order) .spread { width: 44px }
+  .hint:has(.layer-order) .spread span { display: none }
 }
 
 .sheet a { color: #cec6ff; text-underline-offset: 3px }

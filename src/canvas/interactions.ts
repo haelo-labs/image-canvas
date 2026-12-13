@@ -612,7 +612,7 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, initial: Image
     camera.open = 0
     fit()
   }
-  return { fit, collapse, viewBox, snapshot, finishPlacement, get original() { return original }, toggle, select, arrange, position, replace, whenIdle, undo, setBrush,
+  return { fit, collapse, viewBox, snapshot, finishPlacement, get original() { return original }, toggle, expand, select, arrange, position, replace, whenIdle, undo, setBrush,
     get composite() { return scene.composite },
     beginSpread: (e: PointerEvent) => down(e, true), destroy() {
     controller.abort()
