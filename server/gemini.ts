@@ -35,7 +35,7 @@ export async function readReply(stream: AsyncIterable<Buffer>, task: RequestData
     const { promptTokenCount, candidatesTokenCount, thoughtsTokenCount, totalTokenCount } = response.usageMetadata
     const count = (n: unknown) => Number.isSafeInteger(n) && Number(n) >= 0 ? Number(n) : undefined
     const input = count(promptTokenCount), output = count(candidatesTokenCount), thinking = count(thoughtsTokenCount)
-    const prefix = ['plan', 'scene', 'spatialPlan'].includes(task) ? 'CANVAS_NEON' : 'CANVAS_IMAGE'
+    const prefix = ['plan', 'scene', 'spatialPlan', 'layoutReview', 'renderReview'].includes(task) ? 'CANVAS_NEON' : 'CANVAS_IMAGE'
     const rates = ['_INPUT_PER_M', '_OUTPUT_PER_M'].map(suffix => Number(process.env[prefix + suffix]))
     const estimate = input !== undefined && output !== undefined && rates.every(n => Number.isFinite(n) && n >= 0)
       ? (rates[0]*input + rates[1]*(output + (thinking ?? 0))) / 1e6 : undefined

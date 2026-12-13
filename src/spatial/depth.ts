@@ -2,6 +2,7 @@ import { clamp } from '../canvas/camera.ts'
 import type { DepthField } from './evidence.ts'
 import { lens } from './projection.ts'
 import { visibility } from './visibility.ts'
+import { contactPoint, plus, supportAt } from './support.ts'
 import { correctRadialRange, estimateScale } from './depthCalibration.ts'
 export { buildSurfaces } from './depthSurface.ts'
 import type { Reconstruction, Subject } from './model.ts'
@@ -35,7 +36,8 @@ export function metres(r: number, g: number, b: number, confidence?: Float32Arra
 type Pixels = Pick<ImageData, 'data' | 'width' | 'height'>
 type Sample = (x: number, y: number) => number
 
-// Downsample by pixel centre, never by interpolating across the colour ramp.
+// Decode before downsampling. At high source resolutions take a cross of
+// samples and reject isolated values without interpolating palette colours.
 // At 384 square the retained range, confidence and ownership cost <= 1.27 MiB.
 function decode(pixels: Pixels, aspect: number): DepthField | undefined {
   const { data, width: w, height: h } = pixels
@@ -52,6 +54,10 @@ function decode(pixels: Pixels, aspect: number): DepthField | undefined {
     height = Math.round(factor * h)
   const values = new Float32Array(width * height),
     confidence = new Float32Array(values.length)
+  const stride = Math.floor(Math.min(w / width, h / height) / 2)
+  const offsets = [0, -4 * stride, 4 * stride, -4 * w * stride, 4 * w * stride]
+  const samples = new Float32Array(5),
+    quality = new Float32Array(5)
   let valid = 0,
     near = Infinity,
     far = 0
@@ -61,7 +67,26 @@ function decode(pixels: Pixels, aspect: number): DepthField | undefined {
       const k = 4 * (row + Math.floor(((x + 0.5) * w) / width)),
         i = y * width + x
       if (data[k + 3] !== 255) continue
-      const d = metres(data[k], data[k + 1], data[k + 2], confidence, i)
+      let d = metres(data[k], data[k + 1], data[k + 2], confidence, i)
+      if (stride && x > 0 && x + 1 < width && y > 0 && y + 1 < height && Number.isFinite(d) && d >= 0.2) {
+        samples[0] = d
+        quality[0] = confidence[i]
+        for (let j = 1; j < 5; j++) {
+          const index = k + offsets[j]
+          quality[j] = 0
+          samples[j] =
+            data[index + 3] === 255 ? metres(data[index], data[index + 1], data[index + 2], quality, j) : 0
+        }
+        let support = 0,
+          weighted = 0
+        for (let j = 0; j < 5; j++) {
+          if (Math.abs(samples[j] / d - 1) > 0.06) continue
+          support += quality[j]
+          weighted += samples[j] * quality[j]
+        }
+        if (support >= 3) d = weighted / support
+        else confidence[i] *= 0.55
+      }
       if (d < 0.2) {
         confidence[i] = 0
         continue
@@ -155,19 +180,44 @@ export function refineScene(scene: Reconstruction, pixels: Pixels): Reconstructi
   // relative residuals. Otherwise align the map to the layout as the prior.
   const n = ratios.length
   const median = (ratios[Math.floor((n - 1) / 2)] + ratios[Math.floor(n / 2)]) / 2
+  const strong = samples.flatMap((s) => (s && s.strength >= 0.63 ? [s.ratio] : [])).sort((a, b) => a - b)
+  const mid = strong.length >> 1
+  const center = strong.length ? (strong[mid] + strong[(strong.length - 1) >> 1]) / 2 : median
+  const agree = strong.filter((r) => Math.abs(r / center - 1) < 0.04)
+  // A missing narrow rail or an occluded background item does not veto
+  // agreement from three or more independent, precisely matched surfaces.
   const consensus =
-    n >= 2 &&
-    n === objects.length &&
-    Math.abs(Math.log(median)) < 0.18 &&
-    ratios.every((r) => Math.abs(r / median - 1) < 0.04) &&
-    samples.reduce((sum, s) => sum + (s?.strength ?? 0), 0) > 0.63 * n
-  const common = consensus ? 1 + 0.88 * (median - 1) : 1
+    Math.abs(Math.log(center)) < 0.18 &&
+    ((n >= 2 &&
+      n === objects.length &&
+      ratios.every((r) => Math.abs(r / median - 1) < 0.04) &&
+      samples.reduce((sum, s) => sum + (s?.strength ?? 0), 0) > 0.63 * n) ||
+      (agree.length >= 3 && agree.length >= 0.75 * strong.length && agree.length >= n / 2))
+  const common = consensus ? 1 + 0.88 * (center - 1) : 1
   const scale = n < 3 || consensus ? 1 : clamp(1 / median, 0.67, 1.5)
   for (let i = 0; i < values.length; i++) values[i] *= scale
   const at: Sample = (x, y) =>
     values[clamp(Math.floor(y * height), 0, height - 1) * width + clamp(Math.floor(x * width), 0, width - 1)]
   const { depthAt } = lens(original, scene.aspect)
   const depths = objects.map((s) => depthAt(s.origin))
+  // Independent ray scaling preserves the original silhouette but can pull
+  // a seated figure off a tread, or detach a small object from a tabletop.
+  // Preserve already registered contacts until the joint solve can weigh
+  // surface depths against those contacts. A floor alone is not a tether.
+  const registered = new Set<Subject>()
+  for (const r of scene.relations ?? []) {
+    if (r.confidence < 0.8 || !['restsOn', 'seatedOn'].includes(r.kind)) continue
+    const a = objects.find((s) => s.observation?.id === r.a),
+      b = objects.find((s) => s.observation?.id === r.b)
+    if (!a || !b || b.kind === 'floor') continue
+    const local = contactPoint(a, r)
+    if (!local) continue
+    const point = plus(a.origin, local),
+      surface = supportAt(b, point, r.anchorB)
+    if (!surface || Math.abs(point.y - b.origin.y - surface.center.y) > 0.16) continue
+    registered.add(a)
+    registered.add(b)
+  }
   const updated = objects.map((s, i) => {
     const sample = samples[i],
       distance = depths[i]
@@ -175,7 +225,7 @@ export function refineScene(scene: Reconstruction, pixels: Pixels): Reconstructi
     // Keep an apparent common level within a small tolerance until explicit
     // contact constraints can adjudicate. Never hard-snap to an inferred floor.
     const shared = objects.some((o) => o !== s && Math.abs(o.origin.y - s.origin.y) < 0.05 * Math.abs(s.origin.y))
-    const limit = shared ? 0.0125 : 0.3
+    const limit = registered.has(s) ? 0 : shared ? 0.0125 : 0.3
     let delta = clamp(sample.strength * (sample.ratio * scale - common), -limit, limit) * distance
     const a = s.box
     for (let j = 0; j < objects.length; j++) {

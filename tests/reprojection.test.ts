@@ -154,5 +154,82 @@ test('low confidence, missing depth, invalid ownership and extreme lens changes 
   assert(!map.accepted && map.coverage < 0.51)
   assert.equal(map.newlyRevealed[index(0.4, 0.78)], 1)
   assert.equal(map.newlyRevealed[index(0.33, 0.72)], 1)
-  assert.equal(reprojectPixels(map, { data: new Uint8ClampedArray(n * n * 4), width: n, height: n }), undefined)
+  assert.equal(
+    reprojectPixels(map, { data: new Uint8ClampedArray(n * n * 4), width: n, height: n }),
+    undefined,
+  )
+})
+
+test('a partial reference needs connected measured surfaces, discards uncertain regions, and keeps holes transparent', () => {
+  const slab: Subject = {
+    name: 'Panel',
+    kind: 'wall',
+    width: 2.5,
+    height: 4,
+    depth: 0.12,
+    footprintRatio: 0.12 / 2.5,
+    origin: { x: 0, y: -2, z: -5.06 },
+    box: { x: 0.25, y: 0.1, width: 0.5, height: 0.8 },
+    count: 1,
+    parts: [],
+    yaw: 0,
+  }
+  const scene = model([slab])
+  const empty = reprojection(model(), [], original, n, 'reference')!
+  assert.equal(empty.accepted, false)
+  assert.equal(empty.coverage, 0)
+  const map = reprojection(scene, [slab.origin], translate(0.24), n, 'reference')!
+  assert(map.accepted)
+  assert(map.coverage < 0.5 && map.coverage > 0.3)
+  assert.deepEqual(
+    map.regions?.map((r) => r.id),
+    [1],
+  )
+  assert.equal(map.newlyRevealed[index(0.5)], 0)
+  assert.equal(map.newlyRevealed[index(0.74)], 1)
+  const source = { width: n, height: n, data: new Uint8ClampedArray(n * n * 4).fill(255) }
+  const shifted = reprojectPixels(map, source)!
+  assert.equal(shifted.data[index(0.5) * 4 + 3], 255)
+  assert.equal(shifted.data[index(0.74) * 4 + 3], 0)
+  scene.field!.confidence.fill(0.78)
+  assert.equal(reprojection(scene, [slab.origin], original, n, 'reference')?.accepted, false)
+  scene.field!.confidence.fill(1)
+  for (let i = 0; i < n * n; i++) if (i % n < 0.55 * n) scene.field!.confidence[i] = 0
+  assert.deepEqual(reprojection(scene, [slab.origin], original, n, 'reference')?.regions, [])
+})
+
+test('source layer disagreements and old edit footprints never become target texture', () => {
+  const wall: Subject = {
+    name: 'Wall',
+    kind: 'wall',
+    width: 9,
+    height: 9,
+    depth: 0.1,
+    footprintRatio: 0.1 / 9,
+    origin: { x: 0, y: -4.5, z: -6 },
+    box: { x: 0, y: 0, width: 1, height: 1 },
+    count: 1,
+    parts: [],
+    yaw: 0,
+  }
+  const subject: Subject = {
+    ...wall,
+    name: 'Box',
+    kind: 'custom',
+    width: 0.4,
+    height: 0.4,
+    footprintRatio: 0.25,
+    box: { x: 0.31, y: 0.31, width: 0.38, height: 0.38 },
+    origin: { x: 0, y: -0.2, z: -3 },
+  }
+  const scene = model([wall, subject])
+  const ids = new Uint8Array(n * n)
+  ids[index(0.2)] = 2
+  scene.silhouettes = { width: n, height: n, ids }
+  const removed = reprojection(scene, [wall.origin, null], original, n, 'reference')!
+  assert(removed.accepted)
+  assert.equal(removed.newlyRevealed[index(0.5)], 1)
+  assert.equal(removed.newlyRevealed[index(0.33)], 1)
+  assert.equal(removed.newlyRevealed[index(0.2)], 1)
+  assert.equal(removed.newlyRevealed[index(0.86)], 0)
 })

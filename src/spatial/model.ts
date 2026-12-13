@@ -140,7 +140,8 @@ export function reconstruct(text: string, size: Size, optics?: Optics): Reconstr
       Number.isInteger(raw.axis) && raw.axis >= 1 && raw.axis <= maxObjects && Array.isArray(data.headings)
         ? data.headings[raw.axis - 1]
         : undefined
-    const angle = Number.isFinite(axis) && Math.abs(axis) <= 180 ? axis : raw.yaw
+    const shared = Number.isFinite(axis) && Math.abs(axis) <= 180
+    const angle = shared ? axis : raw.yaw
     const hasFront = Number.isFinite(angle) && Math.abs(angle) <= 180
     const yaw = hasFront ? (angle * Math.PI) / 180 : 0
     const thickness = bounded(raw.thickness, 55, 3, 250) / 100
@@ -163,8 +164,10 @@ export function reconstruct(text: string, size: Size, optics?: Optics): Reconstr
       raw.ridge.every(Number.isFinite)
         ? raw.ridge.map((n: number) => clamp(n / 100, 0, 1))
         : undefined
+    const observation = reader.read(raw, raw.box, objects.length)
+    if (observation && shared) observation.axis = raw.axis
     objects.push({
-      observation: reader.read(raw, raw.box, objects.length),
+      observation,
       structure: structureOf(raw.structure),
       name: raw.name.trim().slice(0, 72),
       kind: raw.kind,

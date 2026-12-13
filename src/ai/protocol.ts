@@ -16,12 +16,13 @@ export const ratios = [
   '1:8',
   '8:1',
 ] as const
-export const tasks = ['plan', 'scene', 'spatialPlan', 'reframe', 'image', 'transparent', 'layers', 'svg', 'mask', 'upscale'] as const
+export const tasks = ['plan', 'scene', 'spatialPlan', 'layoutReview', 'renderReview', 'reframe', 'image', 'transparent', 'layers', 'svg', 'mask', 'upscale'] as const
 export type Task = (typeof tasks)[number]
 export type Photo = { data: string; mimeType: 'image/png' | 'image/jpeg' | 'image/webp' }
 export type Asset = { data: string; mimeType: Photo['mimeType'] | 'image/svg+xml' }
 export type RequestData = {
   task: Task
+  highReasoning?: boolean
   prompt: string
   images: Photo[]
   size?: '1K' | '2K' | '4K' | '8K'
@@ -47,6 +48,9 @@ export interface Plan {
   action: (typeof actions)[number]
   ratio?: RequestData['ratio']
   keepSilhouette?: boolean
+  localBox?: number[]
+  lightingOnly?: boolean
+  separationOnly?: boolean
   target?: string
   names?: string[]
   observed?: string
@@ -66,6 +70,36 @@ export interface Plan {
 
 const str = { type: 'string' }
 const int = { type: 'integer' }
+const numbers = { type: 'array', items: int }
+export const layoutReviewSchema = {
+  type: 'object',
+  properties: {
+    corrections: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          id: int, confidence: int, box: numbers, yaw: int, count: int, depthCm: int,
+          landmarks: { type: 'array', items: {
+            type: 'object', properties: { name: str, xy: numbers, confidence: int }, required: ['name', 'xy', 'confidence'],
+          } },
+        },
+        required: ['id', 'confidence'],
+      },
+    },
+  },
+  required: ['corrections'],
+}
+export const renderReviewSchema = {
+  type: 'object',
+  properties: {
+    issues: { type: 'array', items: { type: 'object', properties: {
+      kind: { ...str, enum: ['framing', 'scale', 'placement', 'occlusion', 'duplicate', 'missing', 'lettering', 'identity', 'lighting'] },
+      confidence: int,
+    }, required: ['kind', 'confidence'] } },
+  },
+  required: ['issues'],
+}
 export const spatialPlanSchema = {
   type: 'object',
   properties: {
@@ -88,6 +122,9 @@ export const planSchema = {
     action: { ...str, enum: actions },
     ratio: { ...str, enum: ratios },
     keepSilhouette: { type: 'boolean' },
+    lightingOnly: { type: 'boolean' },
+    separationOnly: { type: 'boolean' },
+    localBox: numbers,
     target: str,
     names: { type: 'array', items: str },
     observed: str,
@@ -120,7 +157,10 @@ export function parsePlan(text: string): Plan {
     if (!Object.hasOwn(planSchema.properties, k)) throw invalid
     if (k === 'ratio') {
       if (!ratios.includes(p.ratio)) throw invalid
-    } else if (k === 'keepSilhouette') {
+    } else if (k === 'localBox') {
+      if (!Array.isArray(v) || v.length !== 4 || !v.every(n => Number.isInteger(n) && n >= 0 && n <= 1000)
+        || v[2] <= v[0] || v[3] <= v[1]) throw invalid
+    } else if (k === 'keepSilhouette' || k === 'lightingOnly' || k === 'separationOnly') {
       if (typeof v !== 'boolean') throw invalid
     } else if (k === 'names') {
       if (!Array.isArray(v) || v.length > 48 || v.some((s) => typeof s !== 'string' || s.length > 255)) throw invalid

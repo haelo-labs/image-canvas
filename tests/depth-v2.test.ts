@@ -6,7 +6,14 @@ import { reconstruct, type Reconstruction } from '../src/spatial/model.ts'
 import { lens, meshBounds } from '../src/spatial/projection.ts'
 import { visibility } from '../src/spatial/visibility.ts'
 
-const solid = { name: 'Ball', kind: 'sphere', box: [220, 220, 780, 780], thickness: 100, depthCm: 450, yaw: 0 }
+const solid = {
+  name: 'Ball',
+  kind: 'sphere',
+  box: [220, 220, 780, 780],
+  thickness: 100,
+  depthCm: 450,
+  yaw: 0,
+}
 const size = { width: 144, height: 144 }
 function scene(objects: object[], camera = {}) {
   return reconstruct(JSON.stringify({ horizon: 500, focal: 1000, ...camera, objects }), size)
@@ -240,4 +247,25 @@ test('depth relief improves a continuous ridge without perforating its original 
   }
   assert.ok(missing < 0.005 * prior.objects[0].visible)
   assert.ok(afterError < 0.9 * beforeError)
+})
+
+test('three independent depth matches survive an unmeasured foreground region', () => {
+  const model = scene([
+    { ...solid, box: [90, 90, 360, 360], depthCm: 360 },
+    { ...solid, box: [610, 110, 850, 350], depthCm: 440 },
+    { ...solid, box: [100, 610, 330, 840], depthCm: 510 },
+    { ...solid, box: [620, 620, 890, 890], depthCm: 575 },
+  ])
+  const { depth, ids } = render(model)
+  const result = refineScene(
+    model,
+    map((i) => (ids[i] === 4 ? Infinity : depth[i] * 1.12)),
+  )
+  assert.equal(result.depthSource, 'map')
+  for (let i = 0; i < 3; i++) {
+    const ratio = result.objects[i].width / model.objects[i].width
+    assert.ok(Math.abs(ratio - 1.12) < 0.02, 'scale ' + ratio)
+  }
+  assert.equal(result.objects[3], model.objects[3])
+  assert.ok(!result.field!.owners.includes(4))
 })

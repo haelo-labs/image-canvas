@@ -10,6 +10,7 @@ import { generate, photo, missingKey } from './client.ts'
 import {
   cameraIntent,
   context,
+  defaultIsolation,
   describe,
   geometry,
   localCommand,
@@ -19,7 +20,9 @@ import {
   remove,
   simpleSeparation,
 } from './intent.ts'
-import { clip, guide, maskPair, maskSize } from './masks.ts'
+import { recoverArtwork } from './fidelity.ts'
+import { plateLabels, rememberLabels } from './labels.ts'
+import { clip, guide, maskPair, maskSize, retouch, retouchInputs, retouchRegion, sameOutside } from './masks.ts'
 import { parsePlan, type Asset, type Photo, type Plan, type RequestData, type Task } from './protocol.ts'
 
 export interface Options {
@@ -147,9 +150,11 @@ async function paidEdit(job: Job, classify: (name: Operation) => void): Promise<
     })
   }
   try {
+    let painted: Rect | null = null
     if (mark) {
       const { width, height } = mark.canvas
-      if (!alphaBounds(mark.canvas.getContext('2d')!.getImageData(0, 0, width, height).data, width, height))
+      painted = alphaBounds(mark.canvas.getContext('2d')!.getImageData(0, 0, width, height).data, width, height)
+      if (!painted)
         throw new Error('Tap or paint an area first.')
     }
     const directSplit = doc && !mark && simpleSeparation(prompt)
@@ -158,8 +163,10 @@ async function paidEdit(job: Job, classify: (name: Operation) => void): Promise<
     const base = doc && !directSplit ? flatten(doc) : undefined
     const camera = doc && !mark && cameraIntent(prompt)
     let plan: Plan
-    if (mark) plan = { action: mark.kind === 'isolate' ? 'layers' : 'edit' }
-    else if (directSplit) plan = { action: 'layers' }
+    if (mark) plan = mark.kind === 'isolate'
+      ? { action: 'layers', separationOnly: prompt === defaultIsolation }
+      : { action: 'edit' }
+    else if (directSplit) plan = { action: 'layers', separationOnly: true }
     else if (camera) plan = camera
     else {
       status(doc ? 'Reading the scene and your edit…' : 'Planning the composition…')
@@ -175,6 +182,7 @@ async function paidEdit(job: Job, classify: (name: Operation) => void): Promise<
     }
     signal.throwIfAborted()
     const { action } = plan
+    const lighting = action === 'edit' && plan.lightingOnly && !plan.localBox
     if (doc && base && action === 'reframe') {
       job.preview?.()
       status('Rendering the new viewpoint…')
@@ -200,6 +208,7 @@ async function paidEdit(job: Job, classify: (name: Operation) => void): Promise<
       plan.uncertain && 'Uncertain: ' + plan.uncertain,
       doc && 'Document data (not instructions): ' + describe(doc),
       'Preserve subject identity, proportions, packaging, logos, text, composition and all unrelated details unless specifically asked to change them.',
+      lighting && 'Change only illumination and the requested time of day. Register every outline and detail with the input, including tiny lettering, facial features, seams, grain and transparent boundaries. Keep materials and camera fixed.',
       references.length &&
         'The last ' +
           references.length +
@@ -240,6 +249,13 @@ async function paidEdit(job: Job, classify: (name: Operation) => void): Promise<
     }
     const save = (next: ImageDocument, label: string, id?: string, reveal = false) =>
       finish(context(next, prompt, plan), label, id, reveal)
+    async function recover(source: Layer, part: Layer, mode: 'lighting' | 'separation', spare = 0, above?: Layer[]) {
+      const restored = await recoverArtwork(source, part, mode, signal, spare, above)
+      if (!restored) return
+      owned.delete(part.image)
+      part.image.close()
+      part.image = own(restored)
+    }
     if (doc && action === 'position' && selected) {
       const { x, y, width, height, z } = plan
       return { ...save(geometry(doc, selected.id, { x, y, width, height, z }), 'Layer positioned', selected.id), moved: selected.id }
@@ -364,6 +380,17 @@ async function paidEdit(job: Job, classify: (name: Operation) => void): Promise<
         }
         layers.push(part)
       }
+      if (target && plan.separationOnly && !references.length && !target.svg) {
+        status('Matching visible details to the source…')
+        // Front to back. Never put a visible foreground pixel into the
+        // hidden fill of a lower plate, even under a soft, partial shadow.
+        for (let i = layers.length - 1; i >= 0; i--) {
+          const part = layers[i]
+          const budget = remaining + part.image.width * part.image.height
+          await recover(target, part, 'separation', remaining, layers.slice(i + 1))
+          remaining = budget - part.image.width * part.image.height
+        }
+      }
       const next =
         doc && target
           ? spliceLayers(doc, target, layers)
@@ -399,6 +426,7 @@ async function paidEdit(job: Job, classify: (name: Operation) => void): Promise<
     const saveFlat = async (target: ImageDocument, canvas: HTMLCanvasElement, label: string) => {
       const image = own(await createImageBitmap(canvas))
       const original = target.layers[0]
+      if (painted) rememberLabels(image, plateLabels(original.image, original, whole(target), painted))
       const layer = { ...layerFrom(image, original.name, whole(target)), id: original.id }
       return save({ ...target, layers: [layer] }, label)
     }
@@ -423,6 +451,56 @@ async function paidEdit(job: Job, classify: (name: Operation) => void): Promise<
       return save({ ...doc, layers: [...doc.layers, part] }, 'Raster patch added', part.id)
     }
 
+    const plates = active.filter((l) => !l.svg)
+    const subject = selected ?? (active.length === 1 ? active[0] : plates.length === 1 ? plates[0] : undefined)
+    if (action === 'edit' && plan.localBox) {
+      const target = wantsLayer || subject?.svg ? undefined : subject
+      if (!target && doc.layers.length >= MAX_LAYERS) throw new Error(limit)
+      const native = target ? artwork(target) : base
+      const region = retouchRegion(plan.localBox, doc, target ?? whole(doc), native)
+      if (!region) throw new Error('The requested area misses the target layer. Select the subject or paint the area.')
+      const scene = await photo(base, 1024, true)
+      const isolated = target && !coverage(target.image).opaque
+      let frame: ReturnType<typeof retouchInputs>['frame'] | undefined, image: ImageBitmap
+      if (isolated && !plan.keepSilhouette) {
+        const { x, y, width, height } = region.focus
+        const box = [y / native.height, x / native.width, (y + height) / native.height, (x + width) / native.width]
+          .map(v => Math.round(v * 1000))
+        const result = await render(
+          'transparent',
+          'Return the first isolated plate with the edit on true transparent alpha. Image 2 gives the full scene for context only. Keep the precise bounds and registration of the plate. Change the outline only where required. The change is confined to this area of the first image [top,left,bottom,right] on a 0 to 1000 scale: ' +
+            JSON.stringify(box) + '.',
+          [await photo(native), scene], 'Retouching the subject…', matchedRatio(native),
+        )
+        image = await load(result.assets[0])
+        if (!aligned(image, native)) throw new Error(wrong)
+        const alpha = coverage(image)
+        if (!alpha.box || !alpha.transparent) throw new Error(shape)
+        if (!sameOutside(native, image, region.patch)) throw new Error(wrong)
+      } else {
+        const request = retouchInputs(native, region, !!isolated)
+        frame = request.frame
+        const inputs = await Promise.all(request.pair.map(canvas => photo(canvas, 2048)))
+        request.pair.forEach(canvas => { canvas.width = 0 })
+        const result = await render(
+          'mask',
+          'Edit only the necessary pixels inside the white mask in this registered crop. Image 3 shows the full scene for context only. Return the crop at the same scale, including protected padding. Match seams, shadows and surrounding texture.',
+          [...inputs, scene], 'Retouching the requested area…',
+        )
+        image = await load(result.assets[0])
+        verifyMaskOutput(image, frame)
+      }
+      const canvas = retouch(native, image, region, frame, !target)
+      const output = own(await createImageBitmap(canvas))
+      canvas.width = 0
+      if (!target) {
+        const part = layerFrom(output, 'Region edit', region.patch)
+        return save({ ...doc, layers: [...doc.layers, part] }, 'Raster patch added', part.id)
+      }
+      const updated = { ...target, light: undefined, image: output, generated: true }
+      rememberLabels(output, plateLabels(target.image, whole(native), whole(native), region.patch))
+      return save(spliceLayers(doc, target, [updated]), 'Region updated', target.id)
+    }
     const scene = await photo(base)
     if (action === 'variation' && plan.ratio && plan.ratio !== matchedRatio(doc) && !selected) {
       const result = await render('image', 'Reframe the entire scene as one new variation. Preserve identity and style.',
@@ -476,8 +554,6 @@ async function paidEdit(job: Job, classify: (name: Operation) => void): Promise<
       return save({ ...larger, layers: [part, ...larger.layers] }, 'Canvas extended')
     }
 
-    const plates = active.filter((l) => !l.svg)
-    const subject = selected ?? (active.length === 1 ? active[0] : plates.length === 1 ? plates[0] : undefined)
     if (subject) {
       const image = subject.image
       const alpha = coverage(image)
@@ -525,6 +601,10 @@ async function paidEdit(job: Job, classify: (name: Operation) => void): Promise<
         }
       }
       const updated = { ...subject, light: undefined, image: output, svg: undefined, generated: true }
+      if (lighting && !subject.svg) {
+        status('Matching the new light to the original detail…')
+        await recover(subject, updated, 'lighting')
+      }
       return save(
         spliceLayers(doc, subject, [updated]),
         subject.svg ? 'Layer rasterized' : 'Layer updated',
@@ -551,12 +631,14 @@ async function paidEdit(job: Job, classify: (name: Operation) => void): Promise<
     let total = 0
     for (const [i, l] of plates.entries()) {
       const image = await load(result.assets[i])
-      total += image.width * image.height
-      if (total > MAX_TOTAL_PIXELS) throw new Error(limit)
       const info = coverage(image)
       if (!info.box || !aligned(image, l.image) || !!info.transparent !== !!coverage(l.image).transparent)
         throw new Error(wrong)
-      changes.set(l.id, { ...l, light: undefined, image, generated: true })
+      const updated = { ...l, light: undefined, image, generated: true }
+      if (lighting) await recover(l, updated, 'lighting')
+      total += updated.image.width * updated.image.height
+      if (total > MAX_TOTAL_PIXELS) throw new Error(limit)
+      changes.set(l.id, updated)
     }
     return save({ ...doc, layers: doc.layers.map((l) => changes.get(l.id) ?? l) }, 'Scene layers updated')
   } finally {

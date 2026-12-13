@@ -1,7 +1,10 @@
+import { photoEvidence } from '../src/spatial/photo-evidence.ts'
+import { preview, protects, recoverOcclusion } from '../src/spatial/occlusion.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Box3, PerspectiveCamera, Plane, Raycaster, Vector2, Vector3 } from 'three'
 import { solveScene, settle } from '../src/spatial/constraints.ts'
+import { fitApproaches } from '../src/spatial/assembly.ts'
 import { sculpt } from '../src/spatial/geometry.ts'
 import { constrain } from '../src/spatial/model.ts'
 import { groundDrag } from '../src/spatial/motion.ts'
@@ -298,4 +301,113 @@ test('inferred shared elevation reduces camera-ray range ambiguity for a perturb
   const error = meshBounds(original, 1, third, third.origin)!
   near(error.width, c.box.width, 0.002)
   near(error.height, c.box.height, 0.002)
+})
+
+test('a high-confidence near miss must resolve to a real finite contact', () => {
+  const host = subject(1, 'platform', 0, -1.3, -7, 4, 0.3, 2)
+  const book = subject(2, 'custom', 0, -0.98, -8.04, 0.08, 0.07, 0.05)
+  const object = scene([host, book], link(2, 'restsOn', 1))
+  assert.ok(inset(proxy(host).supports[0], host.origin, book.origin) < 0)
+  const result = solveScene(object)
+  assert.equal(result.accepted, 1)
+  const [base, placed] = result.scene.objects
+  assert.ok(inset(proxy(base).supports[0], base.origin, placed.origin) >= 0)
+  near(placed.origin.y, at(base, 'top').y)
+  assert.equal(solveScene({ ...object, relations: [{ ...object.relations![0], confidence: 0.68 }] }).accepted, 0)
+})
+
+test('independent pairs keep their valid contacts when a different assembly fails photo validation', () => {
+  const floor = subject(1, 'platform', -1, -1.3, -7, 1.4, 0.3, 2)
+  const left = subject(2, 'custom', -1, -0.96, -7, 0.3, 0.45, 0.3)
+  const table = subject(3, 'table', 1, -1.3, -7, 1.4, 0.7, 1)
+  const right = subject(4, 'custom', 1, -0.57, -7, 0.3, 0.45, 0.3)
+  const input = scene([floor, left, table, right], link(2, 'restsOn', 1), link(4, 'restsOn', 3))
+  const result = solveScene(input, (s) => s.objects[1] === left)
+  assert.equal(result.accepted, 1)
+  assert.equal(result.rejected, 1)
+  assert.equal(result.scene.relations![0].a, 4)
+  assert.equal(result.scene.objects[0], floor)
+  near(result.scene.objects[3].origin.y, at(result.scene.objects[2], 'tabletop').y)
+})
+
+test('a visible landing resolves the depth ambiguity of a cropped deck without moving stairs', () => {
+  const deck = subject(1, 'platform', 0, -1.6, -7.2, 7, 0.8, 6)
+  deck.box = { x: 0, y: 0.53, width: 1, height: 0.168 }
+  deck.observation = {
+    ...deck.observation!,
+    group: 5,
+    visibility: 'cropped',
+    edges: ['visible', 'cropped', 'visible', 'cropped'],
+  }
+  const stairs = subject(2, 'stairs', -1.6, -1.6, -6.4, 1.35, 0.8, 1.2)
+  stairs.observation = { ...stairs.observation!, group: 5 }
+  const input = scene([deck, stairs], link(2, 'meetsEdge', 1, 'landing', 'frontEdge'))
+  const visible = (s: Reconstruction) =>
+    visibility(
+      s,
+      s.objects.map((o) => o.origin),
+      s.original,
+      160,
+      160,
+    ).objects[1]
+  assert.equal(visible(input).visible, 0)
+  const fitted = fitApproaches(input)
+  const view = visible(fitted)
+  assert.ok(view.visible > view.area * 0.9)
+  assert.equal(fitted.objects[1], stairs)
+  near(at(fitted.objects[0], 'frontEdge').z, at(stairs, 'landing').z, 0.05)
+  const unlinked = scene([deck, stairs])
+  assert.equal(fitApproaches(unlinked), unlinked)
+})
+
+test('measured stairs hidden by an ungrouped deck recover without fabricated links', () => {
+  const deck = subject(1, 'platform', 0, -1.6, -7.2, 7, 0.8, 6)
+  deck.box = { x: 0, y: 0.53, width: 1, height: 0.168 }
+  deck.observation = {
+    ...deck.observation!,
+    visibility: 'cropped',
+    edges: ['visible', 'cropped', 'visible', 'cropped'],
+  }
+  const stairs = subject(2, 'stairs', -1.6, -1.6, -6.4, 1.35, 0.8, 1.2)
+  stairs.observation = {
+    ...stairs.observation!,
+    visibility: 'occluded',
+    edges: ['visible', 'visible', 'visible', 'hidden'],
+  }
+  const input = scene([deck, stairs])
+  const initial = preview(input).objects[1]
+  assert.ok(initial.visible < 0.2 * initial.area)
+  const restored = recoverOcclusion(input)
+  const area = preview(restored).objects[1]
+  assert.ok(area.visible > 0.85 * area.area)
+  assert.equal(restored.objects[1], stairs)
+  assert.equal(restored.relations?.length, 0)
+  assert.equal(protects(restored)!(input), false)
+  const hidden = scene([deck, stairs], link(2, 'behind', 1))
+  assert.equal(recoverOcclusion(hidden), hidden)
+})
+
+test('an almost buried subject triggers a bounded correction on its blocker only', () => {
+  const wall = subject(1, 'wall', 0, -1.5, -5.7, 4, 2.4, 0.1)
+  const person = subject(2, 'seated', 0, -1.4, -6.5, 0.7, 1.4, 0.7)
+  const input = scene([wall, person])
+  const initial = preview(input).objects[1]
+  assert.ok(initial.visible < 0.2 * initial.area)
+  const restored = recoverOcclusion(input)
+  assert.equal(restored.objects[1], person)
+  const area = preview(restored).objects[1]
+  assert.ok(area.visible > 0.5 * area.area)
+  const adjusted = restored.objects[0]
+  assert.ok(adjusted.width < 1.37 * wall.width)
+  const box = meshBounds(original, 1, adjusted, adjusted.origin)!
+  near(box.width, wall.box.width, 1e-6)
+  near(box.height, wall.box.height, 1e-6)
+  // Sparse texture away from both bodies leaves no usable colour samples
+  // near the seated figure. Visibility must still guard the review pass.
+  const data = new Uint8ClampedArray(128 * 128 * 4).fill(255)
+  for (let y = 5; y < 35; y++) data.set([0, 0, 0, 255], 4 * (128 * y + 5))
+  const evidence = photoEvidence(restored, undefined, { width: 128, height: 128, data })
+  assert.equal(evidence?.accepts(input), false)
+  const inferred = scene([wall, { ...person, observation: { ...person.observation!, visibility: 'inferred' } }])
+  assert.equal(recoverOcclusion(inferred), inferred)
 })

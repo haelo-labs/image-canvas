@@ -4,6 +4,7 @@ import { paintable, type ImageDocument, type Layer, type Size } from '../documen
 import { bytes, decode } from '../document/raster.ts'
 import { paint } from '../document/shadow.ts'
 import { generate, photo } from './client.ts'
+import { transferDetail } from './fidelity.ts'
 import { binary } from './masks.ts'
 import { ratios } from './protocol.ts'
 
@@ -201,10 +202,12 @@ export async function relight(
       throw new Error('Lighting returned a different frame.')
     const output = surface(size.width, size.height)
     output.drawImage(result, -x, -y, width, height)
-    const changes = correction(
-      base.getImageData(x, y, size.width, size.height),
-      output.getImageData(0, 0, size.width, size.height),
-    )
+    const source = base.getImageData(x, y, size.width, size.height)
+    const rendered = output.getImageData(0, 0, size.width, size.height)
+    // Keep fine text and texture out of the color correction field. This
+    // preserves detail on the native bitmap even after repeated placements.
+    transferDetail(source, rendered, 'lighting')
+    const changes = correction(source, rendered)
     output.putImageData(changes, 0, 0)
     return distribute(doc, output)
   } finally {

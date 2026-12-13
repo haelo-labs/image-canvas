@@ -30,7 +30,10 @@ test('spatial planning accepts exactly three ordered inputs and only structured 
   const job: RequestData = { task: 'spatialPlan', images, prompt: planningPrompt(model, positions, shot) }
   const data = payload(job)
   assert.equal(modelFor(job), 'gemini-4-neon')
-  assert.deepEqual(data.contents[0].parts, [...images.map((inlineData) => ({ inlineData })), { text: job.prompt }])
+  assert.deepEqual(data.contents[0].parts, [
+    ...images.map((inlineData) => ({ inlineData })),
+    { text: job.prompt },
+  ])
   assert.equal(data.generationConfig.thinkingConfig?.thinkingLevel, 'LOW')
   assert.equal(data.generationConfig.responseJsonSchema, spatialPlanSchema)
   assert.equal(data.generationConfig.responseMimeType, 'application/json')
@@ -100,6 +103,42 @@ test('incomplete, duplicate, contradictory and unknown edits cannot silently cha
     { camera, edits: [walk, remove, {}] },
     null,
   ])
-    assert.throws(() => parseDirections(JSON.stringify(result), model, edits, true), /instructions were missing/)
+    assert.throws(
+      () => parseDirections(JSON.stringify(result), model, edits, true),
+      /instructions were missing/,
+    )
   assert.throws(() => parseDirections('{', model, edits, true))
+})
+
+test('camera-only projection isolates parallax from explicit movement and deletion', () => {
+  const data = JSON.parse(planningPrompt(model, positions, shot).split('\n').at(-1)!)
+  const [walker, visitor, tower] = data.objects
+  assert.notDeepEqual(walker.sourceVisibleBox, walker.cameraOnlyVisibleBox)
+  assert.notDeepEqual(walker.cameraOnlyBox, walker.targetBox)
+  assert.deepEqual(tower.cameraOnlyBox, tower.targetBox)
+  assert(visitor.cameraOnlyBox)
+  assert.equal(visitor.targetBox, null)
+  assert.equal(data.camera.rangeRatio, 1)
+  assert.deepEqual(data.camera.eyeRightUpForward, data.camera.aimRightUpForward)
+  assert.equal(walker.targetLandmarks.head.length, 2)
+  const directions = parseDirections(JSON.stringify({ camera, edits: [remove, walk] }), model, edits, true)
+  const prompt = reframePrompt(model, positions, shot, directions)
+  assert.match(prompt, /field of view/)
+  assert.match(prompt, /foot contact/)
+  assert.match(prompt, /visible extent/)
+  assert.match(prompt, /lettering/)
+})
+
+test('planner camera contradictions and off-frame destinations yield to measured evidence', () => {
+  const offscreen = [{ ...positions[0]!, x: 200 }, ...positions.slice(1)]
+  const directions = parseDirections(
+    JSON.stringify({ camera: 'Keep the original camera angle and rotate the tower.', edits: [remove, walk] }),
+    model,
+    edits,
+    true,
+  )
+  const prompt = reframePrompt(model, offscreen, shot, directions)
+  assert.doesNotMatch(prompt, /rotate the tower|directly in front of the steps/)
+  assert.match(prompt, /outside the frame/)
+  assert.match(prompt, /camera moved/)
 })

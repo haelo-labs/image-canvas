@@ -28,7 +28,7 @@ import {
   type Position,
   type Reconstruction,
 } from '../spatial/model.ts'
-import { prepared } from '../spatial/cache.ts'
+import { prepared, reviewOutcome } from '../spatial/cache.ts'
 import { settle } from '../spatial/support.ts'
 import { lens } from '../spatial/lens.ts'
 import { analyze, analyzed, renderSpatial } from '../spatial/render.ts'
@@ -56,6 +56,7 @@ export function SpatialEditor({ doc, source, close, apply, confirmRender }: Prop
   const view = useRef<ReturnType<typeof mountScene> | null>(null)
   const [model, setModel] = useState<Reconstruction>()
   const [attempt, setAttempt] = useState(0)
+  const [analysisStatus, setAnalysisStatus] = useState('')
   const [selected, select] = useState(-1)
   const [pan, setPan] = useState(false)
   const [inspect, setInspect] = useState(false)
@@ -73,6 +74,13 @@ export function SpatialEditor({ doc, source, close, apply, confirmRender }: Prop
   const { positions, framing } = present
   const remaining = positions.filter(Boolean).length
   const subject = positions[selected] ? model?.objects[selected] : undefined
+  const review = model && reviewOutcome(model)
+  const reviewLabel = review && {
+    confirmed: '3D reviewed',
+    adjusted: '3D refined',
+    inconclusive: 'Initial 3D kept',
+    unavailable: 'Review unavailable',
+  }[review]
   const changed = !!framing || !!(model && changes(model, positions).length)
 
   function update(edit: (current: Snapshot) => Snapshot) {
@@ -134,7 +142,7 @@ export function SpatialEditor({ doc, source, close, apply, confirmRender }: Prop
       // Verify a usable 3D context before paying for scene analysis.
       renderer = createStudio(canvas.current!)
       if (!prepared(doc) && !analyzed(doc)) finishLoading = loadingScene(renderer)
-      const data = await analyze(doc, source, job.signal).finally(() => {
+      const data = await analyze(doc, source, job.signal, setAnalysisStatus).finally(() => {
         finishLoading?.()
         finishLoading = undefined
       })
@@ -293,7 +301,7 @@ export function SpatialEditor({ doc, source, close, apply, confirmRender }: Prop
                   : 'Using scene layout only. No usable depth map was returned.')
               }
             >
-              {prepared(doc) ? 'Prepared sample' : 'Estimated 3D'}
+              {prepared(doc) ? 'Prepared sample' : reviewLabel ?? 'Estimated 3D'}
             </span>
           </div>
           <button
@@ -314,6 +322,7 @@ export function SpatialEditor({ doc, source, close, apply, confirmRender }: Prop
               <button
                 onClick={() => {
                   setError('')
+                  setAnalysisStatus('')
                   setAttempt((a) => a + 1)
                 }}
               >
@@ -323,7 +332,7 @@ export function SpatialEditor({ doc, source, close, apply, confirmRender }: Prop
           ) : (
             <>
               {prepared(doc) ? 'Opening the prepared scene…' : <>Building your 3D scene
-              <small>Estimating shapes and depth from your picture…</small></>}
+              <small>{analysisStatus || 'Estimating shapes and depth from your picture…'}</small></>}
               <button onClick={close}>Cancel</button>
             </>
           )}

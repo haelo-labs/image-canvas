@@ -1,10 +1,13 @@
 import { MAX_TOTAL_PIXELS } from '../src/document/manifest.ts'
 import { maxSceneChars, sceneSchema } from '../src/spatial/observations.ts'
 import { depthPrompt } from '../src/spatial/palette.ts'
+import { dimensions } from '../src/document/raster.ts'
 import {
   imageModel,
   planner,
   planSchema,
+  layoutReviewSchema,
+  renderReviewSchema,
   spatialPlanSchema,
   ratios,
   tasks,
@@ -38,6 +41,8 @@ function schemaFor(task: RequestData['task']) {
   if (task === 'plan') return planSchema
   if (task === 'scene') return sceneSchema
   if (task === 'spatialPlan') return spatialPlanSchema
+  if (task === 'layoutReview') return layoutReviewSchema
+  if (task === 'renderReview') return renderReviewSchema
 }
 
 export function modelFor({ task }: RequestData) {
@@ -51,6 +56,7 @@ export function payload(input: RequestData) {
   const mask = task === 'mask'
   if (
     !tasks.includes(task) ||
+    (input.highReasoning !== undefined && (typeof input.highReasoning !== 'boolean' || !['scene', 'spatialPlan'].includes(task))) ||
     !Array.isArray(images) ||
     images.length > 14 ||
     !images.every(validImage) ||
@@ -62,6 +68,8 @@ export function payload(input: RequestData) {
     (size === '8K' && !upscale) ||
     (task === 'scene' && (images.length !== 1 || ratio || input.size)) ||
     (task === 'spatialPlan' && (images.length !== 3 || ratio || input.size)) ||
+    (task === 'layoutReview' && (images.length < 2 || images.length > 6 || ratio || input.size)) ||
+    (task === 'renderReview' && (images.length < 3 || images.length > 7 || ratio || input.size)) ||
     (task === 'reframe' && images.length === 0) ||
     (upscale && (images.length !== 1 || prompt || ratio || size === '1K')) ||
     (mask && (images.length < 2 || images[1].mimeType !== 'image/png' || ratio)) ||
@@ -77,7 +85,8 @@ export function payload(input: RequestData) {
   const schema = schemaFor(task)
   const generationConfig = schema
     ? {
-        thinkingConfig: { thinkingLevel: task === 'scene' ? 'MEDIUM' : 'LOW' },
+        thinkingConfig: { thinkingLevel: input.highReasoning || task === 'layoutReview' ? 'HIGH'
+          : task === 'scene' || task === 'renderReview' ? 'MEDIUM' : 'LOW' },
         responseMimeType: 'application/json',
         responseJsonSchema: schema,
       }
@@ -179,6 +188,19 @@ export function apiFailure(status: number, task?: RequestData['task'], detail = 
 // single-image ceiling. Preserve the independent 20 MB editor input limit.
 export const layerReplyLimit = Math.ceil(MAX_TOTAL_PIXELS * 4 * 4 / 3) + 48 * MiB
 
+// Keep a registered map for standard sources. Never approximate a panorama with
+// the nearest supported crop. An unreadable header has no usable ratio prior.
+export function depthRatio(input: Photo) {
+  try {
+    const header = atob(input.data.slice(0, 256 * 1024))
+    const { width, height } = dimensions(Uint8Array.from(header, s => s.charCodeAt(0)))
+    return ratios.find(ratio => {
+      const [x, y] = ratio.split(':').map(Number)
+      return Math.abs(width / height * y / x - 1) < 0.005
+    })
+  } catch { return undefined }
+}
+
 // One editor job, two independent model requests. generate validates the
 // scene input synchronously before the optional map can be requested.
 export async function generateScene(
@@ -187,14 +209,17 @@ export async function generateScene(
 ) {
   signal.throwIfAborted()
   const stop = new AbortController()
-  const deadline = AbortSignal.timeout(90_000)
+  // The detailed pass can take longer than the ordinary scene budget.
+  // It is still a single request and obeys the user's cancellation signal.
+  const deadline = AbortSignal.timeout(input.highReasoning ? 240_000 : 90_000)
   const job = AbortSignal.any([signal, stop.signal, deadline])
   const mapSignal = AbortSignal.any([job, AbortSignal.timeout(60_000)])
   try {
     const layout = send(input, key, job)
     const depth = async () => {
       try {
-        const result = await send({ task: 'image', prompt: depthPrompt, images: input.images, size: '1K' }, key, mapSignal)
+        const ratio = depthRatio(input.images[0])
+        const result = await send({ task: 'image', prompt: depthPrompt, images: input.images, size: '1K', ...(ratio && {ratio}) }, key, mapSignal)
         return result.assets
       } catch {
         // A missing depth image can still leave a complete editable scene.

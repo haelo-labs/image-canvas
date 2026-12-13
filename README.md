@@ -33,9 +33,9 @@ The browser sends the key directly to Google and keeps it in page memory. Only u
 
 - **Generate** an image from a prompt or attach references with **+**.
 - **Separate** a photo by typing `separate into layers`. Drag, resize or reorder the results.
-- **Brush** over a detail and describe its replacement.
-- **Spatial edit** lets you move subjects in an estimated 3D scene. Choose **Reframe** to change the viewpoint.
+- **Retouch** a detail by describing it, or use the brush to set the exact area. Try a separate lighting edit such as `Change the light to sunset`.
+- **Spatial edit** lets you move subjects in a 3D scene estimated from your photo. Choose **Reframe** to change the viewpoint. Building the scene and rendering the result each offer an optional paid visual check.
 
 Export a PNG to share or a layered ZIP to keep editing.
 
-[Controls and shortcuts](docs/guide.md#canvas-controls) · [Technical notes](CAPABILITIES.md) · [Report an issue](https://github.com/haelo-labs/image-canvas/issues) · [MIT license](LICENSE)
+[Controls and shortcuts](docs/guide.md#canvas-controls) · [Spatial V3](docs/spatial-v3.md) · [Technical notes](CAPABILITIES.md) · [Report an issue](https://github.com/haelo-labs/image-canvas/issues) · [MIT license](LICENSE)

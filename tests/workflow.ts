@@ -2,9 +2,9 @@
 // Run from tests/workflow.html only. No credentials, uploads or outbound requests.
 import { fixture, paintDepth } from './fixtures/spatial.ts'
 import { surface } from '../src/document/composite.ts'
-import { bytes, dimensions } from '../src/document/raster.ts'
+import { bytes, decode, dimensions, draw } from '../src/document/raster.ts'
 import { photo } from '../src/ai/client.ts'
-import type { RequestData } from '../src/ai/protocol.ts'
+import type { Photo, RequestData } from '../src/ai/protocol.ts'
 
 const scene = surface(720, 540)
 const subject = surface(720, 540)
@@ -41,6 +41,32 @@ drop.onclick = () => {
 document.body.appendChild(drop)
 let calls = 0
 let failOnce = new URLSearchParams(location.search).has('hold')
+
+// Only the registered base, mask and layout share the same dimensions.
+// The optional projection and appearance crops have independent resolutions.
+function checkReferences(request: RequestData, fixed: number) {
+  const count = Number(request.prompt.match(/The last (\d+) inputs are appearance crops only/)?.[1] ?? 0)
+  const projection = request.task === 'reframe' && request.prompt.includes('Image 3 is a partial projection')
+  const firstCrop = fixed + Number(projection)
+  if (count > 4 || request.images.length !== firstCrop + count) throw new Error('Missing layout or appearance reference')
+  for (const [i, image] of request.images.slice(fixed).entries()) {
+    const { width, height } = dimensions(bytes(image.data))
+    if (Math.max(width, height) > 800 || (i + fixed >= firstCrop && image.mimeType !== 'image/png'))
+      throw new Error('Unexpected detail reference')
+  }
+}
+
+async function sunset(image: Photo) {
+  const bitmap = await decode(new Blob([bytes(image.data)], { type: image.mimeType }))
+  const ctx = draw(bitmap, bitmap)
+  bitmap.close()
+  ctx.globalCompositeOperation = 'source-atop'
+  ctx.fillStyle = 'rgba(255,111,12,0.28)'
+  ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height)
+  try { return await photo(ctx.canvas) }
+  finally { ctx.canvas.width = 0 }
+}
+
 window.fetch = async (url, init) => {
   if (byok && typeof url === 'string' && url.startsWith('https://generativelanguage.googleapis.com/v1beta/models/')) {
     if (new Headers(init?.headers).get('x-goog-api-key') !== 'simulated-key-for-ui-checks')
@@ -61,6 +87,13 @@ window.fetch = async (url, init) => {
   if (request.task === 'scene') {
     return Response.json({ text:JSON.stringify(fixture), assets:[map] })
   }
+  if (request.task === 'layoutReview' || request.task === 'renderReview') {
+    const layout = request.task === 'layoutReview'
+    const extra = request.images.length - (layout ? 2 : 3)
+    if (extra < 0 || (layout ? extra > 3 : extra > 4 || extra % 2 !== 0))
+      throw new Error('Missing original, proof or result')
+    return Response.json({ text: layout ? '{"corrections":[]}' : '{"issues":[]}', assets: [] })
+  }
   if (request.task === 'spatialPlan') {
     if (request.images.length !== 3) throw new Error('Missing before or after view')
     const scene = JSON.parse(request.prompt.split('\n').at(-1)!)
@@ -71,12 +104,18 @@ window.fetch = async (url, init) => {
   }
   const lighting = request.task === 'image' && request.prompt.startsWith('Relight the entire scene')
   if (request.task === 'mask' || lighting) {
-    const painted = request.images.length === 2 && request.prompt.includes('Edit only the marked area')
+    const painted = request.prompt.includes('Edit only the marked area')
+    const retouch = request.prompt.includes('white mask in this registered crop')
     if (lighting && (request.images.length !== 2 || request.size !== '1K')) throw new Error('Missing lighting guide')
-    if (!lighting && !painted && (request.images.length !== 3 || !/(Move|Remove) /.test(request.prompt)))
-      throw new Error('Missing placement guide')
+    if (painted && request.images.length < 2) throw new Error('Missing paint mask')
+    if (retouch && request.images.length < 3) throw new Error('Missing context for local retouch')
+    if (!lighting && !painted && !retouch) {
+      checkReferences(request, 3)
+      if (!/(Move|Remove|Leave) /.test(request.prompt)) throw new Error('Missing placement guide')
+    }
     const { width, height } = dimensions(bytes(request.images[0].data))
-    if (request.images.some(image => {
+    if (retouch && (width % 32 || height % 32)) throw new Error('Unaligned detail crop')
+    if (request.images.slice(0, lighting || painted || retouch ? 2 : 3).some(image => {
       const size = dimensions(bytes(image.data))
       return size.width !== width || size.height !== height
     })) throw new Error('Mismatched request frames')
@@ -87,14 +126,22 @@ window.fetch = async (url, init) => {
   }
   if (request.task === 'reframe') {
     const spatial = request.prompt.includes('Match the camera angle')
-    if (request.images.length !== (spatial ? 2 : 1) || request.prompt.includes('{')) throw new Error('Missing camera')
+    if (spatial) checkReferences(request, 2)
+    if (!request.images.length || request.prompt.includes('{')) throw new Error('Missing camera')
     return Response.json({ assets: [plate], text: '' })
   }
-  if (request.task === 'plan')
-    return Response.json({
-      text: JSON.stringify({ action: request.images.length ? 'layers' : 'image' }),
-      assets: [],
-    })
+  if (request.task === 'plan') {
+    const prompt = request.prompt.split('\nUser request: ').at(-1)!
+    const plan = !request.images.length ? { action: 'image' }
+      : /sunset|golden hour|lighting only/i.test(prompt) ? { action: 'edit', target: 'scene', lightingOnly: true }
+      : /jacket|retouch/i.test(prompt) ? { action: 'edit', localBox: [333,250,778,584] }
+      : { action: 'layers', separationOnly: true }
+    return Response.json({ text: JSON.stringify(plan), assets: [] })
+  }
+  if (request.prompt.includes('Change only illumination') && ['image','layers','transparent'].includes(request.task)) {
+    const inputs = request.task === 'layers' ? request.images.slice(1) : request.images.slice(0, 1)
+    return Response.json({ assets: await Promise.all(inputs.map(sunset)), text: '' })
+  }
   if (request.task === 'layers') {
     // ?hold simulates a local failure after the model produced valid layers.
     const flat = document.querySelector<HTMLCanvasElement>('canvas.flat')

@@ -26,6 +26,7 @@ export function hipRoof(flare: number, resolution: number) {
 export function building(s: Subject, kit: Components, resolution: number) {
   const { solid, cube, pane, stone, dark, anchor, segments } = kit
   const pagoda = s.kind === 'pagoda'
+  const spire = clamp(s.structure?.spire ?? 0.195, 0.12, 0.47)
   const { bays, taper, opening, openingWidth, pitch, curvature, overhang, stories } = s.structure ?? {}
   const n = s.count
   const flare = curvature ?? (pagoda ? 1 : 0)
@@ -40,7 +41,7 @@ export function building(s: Subject, kit: Components, resolution: number) {
   anchor('frontEdge', 0, 0, 0.5)
   let y = 0.05
   for (let i = 0; i < n; i++) {
-    const story = ((pagoda ? 0.78 : 0.92) * weights[i]) / total
+    const story = ((pagoda ? 0.975 - spire : 0.92) * weights[i]) / total
     const w = (pagoda ? 0.74 : 0.94) * (1 - (i / n) * (taper ?? (pagoda ? 0.42 : 0)) * 0.95)
     // Let adjacent floors meet inside the cornice. No daylight between levels.
     solid(cube, 0, y + story * 0.5, 0, w, story, w)
@@ -108,12 +109,12 @@ export function building(s: Subject, kit: Components, resolution: number) {
     y += story
   }
   if (pagoda) {
-    solid(new ConeGeometry(0.021, 0.195, segments(32)), 0, 0.9235, 0, 1, 1, 1, stone)
+    solid(new ConeGeometry(0.021, spire, segments(32)), 0, 1.021 - spire / 2, 0, 1, 1, 1, stone)
     anchor('spireTip', 0, 1.021, 0)
     const finial = new TorusGeometry(0.39, 0.11, segments(12), segments(36))
     for (let i = 0; i < 7; i++) {
       const w = 0.054 - i * 0.004
-      solid(finial, 0, 0.884 + i * 0.016, 0, w, w, 0.045).rotation.x = Math.PI / 2
+      solid(finial, 0, 1.021 - ((0.137 - i * 0.016) * spire) / 0.195, 0, w, w, 0.045).rotation.x = Math.PI / 2
     }
   }
 }

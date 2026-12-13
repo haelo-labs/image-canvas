@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Image Canvas · Japan flow</title>
+  <style>
+    body { font: 15px system-ui; margin: 24px; color: #242323 }
+    button, input { font: inherit; margin: 6px }
+    pre { white-space: pre-wrap }
+    #views { display: flex; gap: 8px; height: 190px }
+    #views canvas { width: 220px; height: 190px; object-fit: contain }
+    section { display: flex; flex-wrap: wrap; gap: 8px }
+    figure { width: min(320px,40vw); margin: 0 }
+    figure canvas { width: 100% }
+  </style>
+</head>
+<body>
+  <h2>Japan · live spatial test</h2>
+  <p>Choose the original portrait of the traveler and pagoda. Runs analysis, a move, removal and reframe, separation, pocket edit and sunset. Each step sends images to Google and can incur charges.</p>
+  <input type="file" accept="image/jpeg,image/png">
+  <label><input id="review" type="checkbox">Include both extra visual checks</label>
+  <button id="run">Run with Google AI</button>
+  <button id="stop" disabled>Stop</button>
+  <button id="skip" hidden>Continue on the flat photo</button>
+  <pre aria-live="polite"></pre>
+  <div id="views"><canvas></canvas><canvas></canvas></div>
+  <section></section>
+  <script type="module" src="./japan.ts"></script>
+</body>
+</html>

@@ -10,6 +10,7 @@ export interface Reprojection {
   newlyRevealed: Uint8Array // conservative mask, also includes unreliable or missing samples
   coverage: number
   accepted: boolean
+  regions?: { id: number; coverage: number; samples: number }[]
 }
 
 function smallChange(from: Framing, to: Framing) {
@@ -25,16 +26,15 @@ function smallChange(from: Framing, to: Framing) {
   )
 }
 
-// Diagnostic only. Forward-warp the measured grid into the target view. As
-// in the earlier depth implementation, split the mesh at range jumps. Here
-// both cameras' ID buffers also reject occluded and deleted source material.
-// Keeping the lookup separate from color lets us measure coverage locally
-// without reading, storing or transmitting any source photograph.
+// Forward-warp the measured grid, splitting triangles at depth jumps. Both
+// cameras' ID buffers reject occluded and deleted source material. Reference
+// mode checks individual surfaces before we read any source color.
 export function reprojection(
   scene: Reconstruction,
   positions: Placements,
   frame: Framing,
   edge = 320,
+  usage: 'diagnostic' | 'reference' = 'diagnostic',
 ): Reprojection | undefined {
   const { field, original, objects, aspect } = scene
   if (
@@ -68,9 +68,42 @@ export function reprojection(
     h,
   )
   const after = visibility(scene, positions, frame, width, height)
+  const strict = usage === 'reference'
   const from = lens(original, aspect),
     to = lens(frame, aspect)
   const delta = positions.map((p, i) => p && minus(p, objects[i].origin))
+  const vacated = objects.flatMap((s, i) => {
+    const d = delta[i]
+    return !d || dot(d, d) >= 1e-6 ? [{ ...s.box, id: i + 1 }] : []
+  })
+  const residual = strict ? 0.045 : 0.1
+  // Refuse the unknown world (including the sky), mixed-depth boundaries,
+  // stale content within old edit footprints and conflicting layer evidence.
+  function supported(i: number, id: number, u: number, v: number) {
+    if (!id || confidence[i] < 0.82 || i % w === 0 || i % w === w - 1 || i < w || i >= n - w) return false
+    for (const k of [i - 1, i + 1, i - w, i + w])
+      if (
+        owners[k] !== id ||
+        before.ids[k] !== id ||
+        confidence[k] < 0.75 ||
+        Math.abs(values[k] / values[i] - 1) > 0.035
+      )
+        return false
+    const { silhouettes } = scene
+    const measured =
+      silhouettes?.ids[
+        Math.floor(v * silhouettes.height) * silhouettes.width + Math.floor(u * silhouettes.width)
+      ]
+    if (measured && measured !== id) return false
+    return !vacated.some(
+      (r) =>
+        r.id !== id &&
+        u >= r.x - 1 / w &&
+        v >= r.y - 1 / h &&
+        u <= r.x + r.width + 1 / w &&
+        v <= r.y + r.height + 1 / h,
+    )
+  }
   const x = new Float64Array(n),
     y = new Float64Array(n),
     invZ = new Float64Array(n)
@@ -78,10 +111,13 @@ export function reprojection(
     const z = values[i],
       id = owners[i]
     if (!(confidence[i] >= 0.75 && z >= 0.2 && z <= 60) || before.ids[i] !== id) continue
-    const p = from.unproject(((i % w) + 0.5) / w, (Math.floor(i / w) + 0.5) / h, z)
+    const u = ((i % w) + 0.5) / w,
+      v = (Math.floor(i / w) + 0.5) / h
+    if (strict && !supported(i, id, u, v)) continue
+    const p = from.unproject(u, v, z)
     if (id) {
       const shift = delta[id - 1]
-      if (!shift || Math.abs(before.depth[i] / z - 1) > 0.1) continue
+      if (!shift || Math.abs(before.depth[i] / z - 1) > residual) continue
       p.x += shift.x
       p.y += shift.y
       p.z += shift.z
@@ -131,7 +167,7 @@ export function reprojection(
           ib = u * invZ[b],
           ic = v * invZ[c]
         const depth = 1 / (ia + ib + ic)
-        if (depth >= zbuffer[i] || (id && Math.abs(after.depth[i] / depth - 1) > 0.1)) continue
+        if (depth >= zbuffer[i] || (id && Math.abs(after.depth[i] / depth - 1) > residual)) continue
         // Convert target screen barycentrics into world barycentrics, then
         // project in the source camera. Both perspective divides are required.
         const fa = ia * values[a],
@@ -155,6 +191,27 @@ export function reprojection(
       triangle(a, b, c)
       triangle(b, d, c)
     }
+  if (strict) {
+    // A small wall in front of empty sky can have trustworthy coverage
+    // despite a low whole-frame score. Keep only independently supported
+    // regions. A partial guide never licenses pasting a full raw warp.
+    const count = new Uint32Array(objects.length + 1)
+    for (let i = 0; i < size; i++) if (!newlyRevealed[i]) count[after.ids[i]]++
+    const regions = after.objects.flatMap(({ visible }, j) => {
+      const samples = count[j + 1],
+        coverage = samples / Math.max(1, visible)
+      return samples >= 100 && coverage >= 0.55 ? [{ id: j + 1, coverage, samples }] : []
+    })
+    const retained = new Set(regions.map((r) => r.id))
+    for (let i = 0; i < size; i++) {
+      if (newlyRevealed[i] || retained.has(after.ids[i])) continue
+      newlyRevealed[i] = 1
+      source[2 * i] = source[2 * i + 1] = -1
+      filled--
+    }
+    const coverage = filled / size
+    return { width, height, source, newlyRevealed, coverage, regions, accepted: coverage >= 0.12 }
+  }
   const coverage = filled / size
   return { width, height, source, newlyRevealed, coverage, accepted: coverage >= 0.82 }
 }
@@ -165,10 +222,18 @@ export function reprojectPixels(mapping: Reprojection, image: Pick<ImageData, 'd
   const data = new Uint8ClampedArray(width * height * 4)
   for (let i = 0; i < width * height; i++) {
     if (mapping.newlyRevealed[i]) continue
-    const x = Math.floor(source[2 * i] * image.width),
-      y = Math.floor(source[2 * i + 1] * image.height)
-    const offset = (y * image.width + x) * 4
-    for (let channel = 0; channel < 4; ++channel) data[4 * i + channel] = image.data[offset + channel]
+    const x = Math.max(0, Math.min(image.width - 1, source[2 * i] * image.width - 0.5))
+    const y = Math.max(0, Math.min(image.height - 1, source[2 * i + 1] * image.height - 0.5))
+    const dx = x - Math.floor(x),
+      dy = y - Math.floor(y)
+    const a = 4 * (Math.floor(y) * image.width + Math.floor(x))
+    const b = x >= image.width - 1 ? a : a + 4
+    const row = y >= image.height - 1 ? 0 : 4 * image.width
+    for (let c = 0; c < 4; ++c) {
+      const top = image.data[a + c] * (1 - dx) + image.data[b + c] * dx
+      const bottom = image.data[a + row + c] * (1 - dx) + image.data[b + row + c] * dx
+      data[4 * i + c] = top * (1 - dy) + bottom * dy
+    }
   }
   return { width, height, data }
 }

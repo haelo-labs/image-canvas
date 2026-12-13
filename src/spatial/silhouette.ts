@@ -3,6 +3,7 @@ import type { ImageDocument, Rect, Size } from '../document/model.ts'
 import type { Placements, Reconstruction } from './model.ts'
 import { fitSubject } from './fit.ts'
 import { visibility } from './visibility.ts'
+import { lens } from './lens.ts'
 
 export interface Silhouettes extends Size {
   ids: Uint8Array
@@ -57,7 +58,8 @@ export function matchLayers(doc: ImageDocument, scene: Reconstruction): Reconstr
     }
     const best = hits.indexOf(Math.max(...hits))
     const score = hits[best] / (count + view.objects[best].visible - hits[best])
-    const match = l.opacity >= 0.9 && count >= 64 && count < 0.7 * ids.length && score > 0.62 && !matches.has(best)
+    const match =
+      l.opacity >= 0.9 && count >= 64 && count < 0.7 * ids.length && score > 0.62 && !matches.has(best)
     if (match)
       matches.set(best, {
         x: left / width,
@@ -118,6 +120,49 @@ function expand(bits: Uint8Array, width: number, height: number, radius: number)
   for (let x = 0; x < width; x++) sweep(temp, bits, x, height, width)
 }
 
+// Only measured layer alpha is allowed to widen the proxy at a destination.
+// Translate each source sample in world coordinates before projecting it.
+// Never paint this extra coverage over an existing foreground surface.
+export function movedSilhouettes(
+  scene: Reconstruction,
+  positions: Placements,
+  after: ReturnType<typeof visibility>,
+  bits: Uint8Array,
+) {
+  const { silhouettes, objects, aspect, original } = scene
+  if (!silhouettes) return
+  const { width, height } = after
+  const view = lens(original, aspect)
+  const before = visibility(
+    scene,
+    objects.map((s) => s.origin),
+    original,
+    silhouettes.width,
+    silhouettes.height,
+  )
+  const behind = new Uint8Array(bits.length)
+  for (let i = 0; i < silhouettes.ids.length; i++) {
+    const id = silhouettes.ids[i],
+      p = positions[id - 1]
+    if (!id || !p) continue
+    const o = objects[id - 1].origin
+    if (Math.hypot(p.x - o.x, p.y - o.y, p.z - o.z) < 0.001) continue
+    const depth = before.ids[i] === id ? before.depth[i] : view.depthAt(o)
+    if (!(depth > 0)) continue
+    const source = view.unproject(
+      ((i % silhouettes.width) + 0.5) / silhouettes.width,
+      (Math.floor(i / silhouettes.width) + 0.5) / silhouettes.height,
+      depth,
+    )
+    const q = view.project({ x: source.x + p.x - o.x, y: source.y + p.y - o.y, z: source.z + p.z - o.z })
+    if (!q || q.x < 0 || q.x >= 1 || q.y < 0 || q.y >= 1) continue
+    const k = Math.floor(q.y * height) * width + Math.floor(q.x * width)
+    if (after.ids[k] === id || after.depth[k] > q.depth * 1.02) bits[k] = 1
+    else behind[k] = 1
+  }
+  return behind
+}
+
 // The union covers vacated and occupied pixels, including newly uncovered
 // background. The same feathered mask clips the generative output locally.
 export function editRegion(size: Size, scene: Reconstruction, positions: Placements) {
@@ -145,7 +190,12 @@ export function editRegion(size: Size, scene: Reconstruction, positions: Placeme
   const changedMask = changed.reduce((mask, edit, i) => (edit ? mask | (1 << (i - 1)) : mask), 0)
   function occluder(i: number) {
     const owner = before.ids[i]
-    return owner && owner === after.ids[i] && !changed[owner] && (before.masks[i] | after.masks[i]) & changedMask
+    return (
+      owner &&
+      owner === after.ids[i] &&
+      !changed[owner] &&
+      (hidden?.[i] || (before.masks[i] | after.masks[i]) & changedMask)
+    )
   }
   const bits = new Uint8Array(width * height)
   const ctx = surface(width, height)
@@ -160,6 +210,7 @@ export function editRegion(size: Size, scene: Reconstruction, positions: Placeme
     }
   }
   const radius = Math.max(2, Math.round(Math.min(width, height) * 0.012))
+  const hidden = movedSilhouettes(scene, positions, after, bits)
   expand(bits, width, height, radius)
   for (let i = 0; i < bits.length; i++) {
     if (!bits[i]) continue
@@ -202,7 +253,9 @@ export function editRegion(size: Size, scene: Reconstruction, positions: Placeme
       ctx.fill()
     })
   if (!any)
-    throw new Error('This change is hidden in the photo. Move the subject into view or reframe before rendering.')
+    throw new Error(
+      'This change is hidden in the photo. Move the subject into view or reframe before rendering.',
+    )
   const output = surface(size.width, size.height)
   output.filter = 'blur(' + Math.max(1, Math.min(size.width, size.height) * 0.0025) + 'px)'
   output.drawImage(ctx.canvas, 0, 0, size.width, size.height)

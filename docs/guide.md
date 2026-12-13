@@ -35,19 +35,26 @@ Opening a file, moving a layer, collapsing a stack and matching light locally al
 
 | Action | Request |
 | --- | --- |
-| Submit a prompt | Depending on the edit, the app can send the composition, selected artwork, layer names and positions, recent prompts, masks and references. References stay attached until you remove them or close the document. Each generated layer can be billed separately. |
+| Submit a prompt | Depending on the edit, the app can send the composition, a close-up of the area to change, selected artwork, layer names and positions, recent prompts, masks and references. References stay attached until you remove them or close the document. Each generated layer can be billed separately. |
 | Choose **AI relight** after deselecting a moved layer or collapsing a reordered stack | One 1K lighting request includes the full composition, a guide showing what moved, and the previous and new positions, sizes and stacking order. Shadows and reflections can change on other visible raster layers. The original textures and transparency stay intact. |
 | Confirm **Build a 3D scene** for a new image | Two parallel requests analyze the same preview for scene layout and depth. The unchanged scene is cached for the session. Moving objects and exploring the 3D view stay local until you render. |
-| Choose **Done & render** | A move or camera change triggers planning followed by an image render. Removing a subject with the camera fixed skips planning. |
+| Choose **Done & render** | A move or camera change sends the photo and two views showing the original and requested layouts for planning. Rendering uses the photo and a placement guide. It can also include a mask, a partial projection into the new view and close-ups of faces or lettering, even with both checks off. Removing a subject with the camera fixed skips planning. |
 | Upscale a download | A flattened picture goes to the image model. Small sources can require an intermediate 2K step for an 8K download. |
+
+Each spatial confirmation has its own optional check, off by default. Enabling one adds a paid analysis and can increase reasoning costs.
+
+- **Double-check the 3D scene** compares the photo, the fitted scene and selected close-ups. The browser checks any proposed corrections against visible edges before changing the fit.
+- **Check framing and fine details** compares the photo, the requested layout and the result, with close-ups when available. It can flag issues such as a changed face, missing lettering or a camera angle that looks too similar. You keep the result. The check never regenerates the image.
 
 **Stop** cancels the local request. Work already started can still be billed. The editor never retries automatically. If you see **Apply locally** or **Save ZIP** after a display failure, either option reuses the result without sending another request.
 
 ## Work with the canvas
 
 - **Generate** — Describe the image and press Enter. Shift + Enter adds a line break. Ask for a transparent asset, a layered composition or an editable SVG. Include an aspect ratio such as `16:9` if you have one in mind. Use **+ → Add references** to attach up to eight images.
-- **Separate** — Open a photo and type `separate into layers`. To extract one subject, use **+ → Point to isolate**, tap the subject and click the send arrow. Select a layer to split it further.
+- **Separate** — Open a photo and type `separate into layers`. To extract one subject, use **+ → Point to isolate**, tap the subject and click the send arrow. Select a layer to split it further. The editor can reuse visible source pixels where the new layers line up. Move the subject to inspect the generated background behind it.
 - **Direct an edit** — Select a layer and ask for a change such as `Make the sail cobalt blue`. Clear its name in the prompt bar to work on the entire picture. To add a movable object, ask for it “on its own layer”.
+- **Retouch a detail** — Try `Remove the jacket draped over the traveler’s arm`. When the planner can locate a single change, the editor blends the patch into the current artwork and keeps pixels outside the patch. The estimated area can be too wide or miss part of the subject. Use the brush when the boundary matters.
+- **Change the light** — Try `Change only the lighting to sunset`. The editor can apply the new light to existing texture where details still line up. Separate lighting from changes to clothing, materials or text to help preserve earlier edits. Zoom in to check faces and lettering.
 - **Paint a region** — Use the brush in the top-right controls, paint over the area and describe the edit. The editor preserves pixels outside the mark. Press Escape to leave the brush.
 - **Edit locally** — With a selected layer, `move right 40px`, `resize 340x210` and `bring to front` work without a key. The automatic lighting pass is local even when connected. Use **+** to add a shadow or change live SVG text, font and color. Try the [sample poster](../tests/fixtures/poster.svg).
 - **Save** — Use the download icon for a composite PNG, the selected layer at native resolution, an SVG with live text and embedded raster artwork, or a ZIP that retains the layer stack. Upscaling a download leaves the document unchanged.
@@ -56,14 +63,16 @@ A photo stays on one layer by default when you paint, insert, remove or extend i
 
 ## Spatial edit
 
-Open an opaque image and choose **Spatial edit**. For a new scene, connect and approve the analysis. Neon estimates the camera, poses and physical relationships while Nano Banana 3 generates a depth map. The browser fits the clay shapes to the view and checks the depth and contact points. For an unchanged original JPEG or TIFF, a local lens estimate can help set perspective. Only the rendered preview goes to analysis. The scene is an estimate from one picture. Hidden surfaces and distances can differ from the original.
+Open an opaque image and choose **Spatial edit**. For a new scene, connect and approve the analysis. Neon estimates the camera, poses and physical relationships while Nano Banana 3 generates a depth map. The browser checks the clay shapes against visible edges, layer outlines, depth and contact points. Lens information in an unchanged JPEG or TIFF can help set perspective locally. The initial requests use a preview. The [optional checks](#what-gets-sent) can send additional views and crops.
+
+One picture leaves distances and hidden surfaces uncertain. Large viewpoint changes can expose areas the camera never captured. Check the preview for overlap, foot placement and scale before you render.
 
 1. **Explore** — Drag empty space to orbit, Shift + drag to pan, and scroll or pinch to zoom. The preview shows the photo camera. Exploring leaves that camera fixed.
 2. **Move a subject** — Drag it across its horizontal plane or select it from the object list. Use ← and → to move sideways and ↑ and ↓ for depth. Hold Shift for larger steps. At release, a subject can settle onto a nearby compatible surface. Hold Option or Alt at release or during an arrow step to keep its height. Select walls, floors and ceilings from the list before dragging. Backspace or Delete removes the subject. Undo restores it.
 3. **Change the shot** — Choose **Reframe** to control the photo camera. Use the arrow keys for 1° steps or Shift + arrows for 5°. **Use 3D view** copies the current workspace angle. **Original** restores the starting camera. Choose **Set frame** to save the shot.
-4. **Render** — Choose **Done & render**. With the camera fixed, the editor masks the old and new visible outlines and nearby shadow areas. If the entire edit is hidden, move the subject into view or reframe. A changed camera uses the current picture and the saved gray preview to generate a new 2K view. **Stop** returns to the 3D editor with your placements intact.
+4. **Render** — Choose **Done & render**. With the camera fixed, the editor masks the old and new visible outlines and nearby shadow areas. If the entire edit is hidden, move the subject into view or reframe. A changed camera uses the current picture and the saved gray preview to request a new 2K view. **Stop** returns to the 3D editor with your placements intact.
 
-You can also type `Reframe the photo as if taken from the left edge` directly on the canvas. Check the background perspective as well as the subject. A generated view can differ from the guide.
+You can also type `Reframe the photo as if taken from the left edge` directly on the canvas. This uses your words and the current picture. To specify a camera position and subject placement together, use **Spatial edit** and **Set frame**. Check the background perspective as well as the subject. Even a result with no warnings can differ from the guide.
 
 ## Canvas controls
 
@@ -167,5 +176,5 @@ See [deployment and privacy](deployment.md) for hosting and the [technical notes
 - `src/App.tsx` and `src/ui/` provide the drop target, prompt and controls. The app respects reduced-motion preferences.
 
 - `src/ai/` handles structured intent, scene context, masks, request preparation and validation of returned artwork. `server/google.ts` builds and filters requests for the supported models. `src/ai/connection.ts` calls Google in the browser. `server/gemini.ts` is the optional development transport.
-- [Spatial reconstruction](spatial-reconstruction.md) in `src/spatial/` validates observations, fits editable meshes, saves the framing camera and prepares full-scene references or masked edits.
+- [Spatial V3](spatial-v3.md) in `src/spatial/` validates observations, fits editable meshes, saves the framing camera and prepares full-scene references or masked edits.
 - `src/document/svg.ts`, `shadow.ts` and `export.ts` implement local graphics, anchored shadow rendering and serialization.

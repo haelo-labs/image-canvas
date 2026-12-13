@@ -26,8 +26,15 @@ export function inset(surface: Support, origin: Position, p: Position) {
   )
 }
 
-export function supportAt(s: Subject, point: Position, name?: string) {
-  const { supports } = proxy(s)
+export function supportAt(s: Subject, point: Position, name?: string, allowance = 0) {
+  const { supports, anchors } = proxy(s)
+  if (s.kind === 'platform' && name && ['frontEdge', 'backEdge', 'leftEdge', 'rightEdge'].includes(name)) {
+    const side = name === 'leftEdge' || name === 'rightEdge'
+    const offset = minus(point, plus(s.origin, anchors[name]))
+    const margin = Math.min(0.35, 0.045 * (side ? s.width : s.depth))
+    if (Math.abs(dot(offset, side ? right(s.yaw) : front(s.yaw))) > margin + allowance) return
+    name = 'top'
+  }
   const exact = supports.find((candidate) => candidate.name === name)
   let best: Support | undefined
   let distance = Infinity
@@ -35,8 +42,9 @@ export function supportAt(s: Subject, point: Position, name?: string) {
     if (exact && surface !== exact) continue
     if (name && !exact && name !== 'top' && !(['tread', 'shelf'].includes(name) && surface.name.startsWith(name)))
       continue
-    const gap = Math.abs(s.origin.y + surface.center.y - point.y)
-    if (inset(surface, s.origin, point) >= -1e-6 && gap < distance) {
+    const outside = Math.max(0, -inset(surface, s.origin, point))
+    const gap = Math.hypot(s.origin.y + surface.center.y - point.y, outside)
+    if (outside <= allowance + 1e-6 && gap < distance) {
       best = surface
       distance = gap
     }

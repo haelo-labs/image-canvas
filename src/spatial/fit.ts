@@ -1,4 +1,5 @@
 import { slab } from './slab.ts'
+import { fitApproaches } from './assembly.ts'
 import { clamp } from '../canvas/camera.ts'
 import type { Rect } from '../document/model.ts'
 import type { Position, Reconstruction, Subject } from './model.ts'
@@ -99,9 +100,12 @@ export function fitSubject(scene: Reconstruction, s: Subject): Subject {
       rows.push({ terms, offset })
     }
     for (let j = 0; j < 4; j++) {
-      if (status[j] === 'hidden') continue
       const delta = measured[j] - targets[j]
-      if (status[j] === 'cropped' && delta * (j < 2 ? 1 : -1) <= 0) continue
+      if (status[j] !== 'visible' && delta * (j < 2 ? 1 : -1) <= 0) continue
+      // A visible eave tip remains a lower bound on the partly occluded
+      // facade. Unknown edges without a nearby landmark carry no penalty.
+      if (status[j] === 'hidden' && !marks.some((m) => Math.abs((j % 2 ? m.x : m.y) - targets[j]) < 0.015))
+        continue
       const k = indices[j]
       loss += (delta * (j % 2 ? scene.aspect : 1)) ** 2
       add({ x: xyz[k], y: xyz[k + 1], z: xyz[k + 2] }, !!(j % 2), targets[j], 1)
@@ -165,5 +169,122 @@ export function fitSubject(scene: Reconstruction, s: Subject): Subject {
 }
 
 export function fitScene(scene: Reconstruction): Reconstruction {
-  return { ...scene, objects: scene.objects.map((s) => fitSubject(scene, s)) }
+  const objects = scene.objects.map((s) => fitSubject(scene, s))
+  const view = projector(scene.original, scene.aspect)
+  // Four box edges can be matched at many different headings. Only search
+  // extra shape variables when several distinct observed corners constrain
+  // them. Grouping by axis lets a clearly visible facade inform its approach.
+  const axes = new Map<number, number[]>()
+  const marks = objects.map((s, i) => {
+    const obs = s.observation
+    if (!obs || obs.visibility === 'inferred' || obs.confidence < 0.5 || !s.footprintRatio || s.surface) return []
+    const axis = obs.axis ?? -(i + 1)
+    if (!axes.has(axis)) axes.set(axis, [])
+    axes.get(axis)!.push(i)
+    if (['floor', 'ceiling', 'platform'].includes(s.kind)) return []
+    const seen = new Set<string>()
+    return obs.landmarks.filter((m) => {
+      if (m.end || m.inferred || m.confidence < 0.65 || seen.has(m.name) || !proxy(s).anchors[m.name]) return false
+      seen.add(m.name)
+      return true
+    })
+  })
+  function score(s: Subject, i: number) {
+    const mesh = proxy(s)
+    const bounds = view.bounds(mesh, s.origin)
+    if (!bounds) return Infinity
+    const box = edges(s.box)
+    let loss = 0
+    for (const [j, v] of edges(bounds).entries()) {
+      if (s.observation!.edges[j] === 'visible') loss += 2 * ((v - box[j]) * (j % 2 ? scene.aspect : 1)) ** 2
+    }
+    for (const m of marks[i]) {
+      const a = mesh.anchors[m.name],
+        p = s.origin
+      if (!a) return Infinity
+      const q = view.project({ x: p.x + a.x, y: p.y + a.y, z: p.z + a.z })
+      if (!q) return Infinity
+      const error = Math.hypot((q.x - m.x) * scene.aspect, q.y - m.y)
+      loss += m.confidence ** 2 * (Math.min(0.055, error) ** 2 + 0.08 * Math.min(error, 0.3) ** 2)
+    }
+    return loss
+  }
+  let budget = 42
+  for (const members of axes.values()) {
+    const measured = members.filter((i) => marks[i].length)
+    if (measured.reduce((n, i) => n + marks[i].length, 0) < 3 || budget < 2 * measured.length) continue
+    const initial = measured.map((i) => score(objects[i], i))
+    let best = initial.reduce((a, b) => a + b, 0)
+    if (best < 0.000025 || !Number.isFinite(best)) continue
+    function orient(i: number, degrees: number) {
+      const s = objects[i],
+        t = s.footprintRatio!
+      const yaw = s.yaw + (degrees * Math.PI) / 180
+      const span = (a: number) => Math.abs(Math.cos(a)) + t * Math.abs(Math.sin(a))
+      const width = s.width / span(s.yaw)
+      return fitSubject(scene, {
+        ...s,
+        yaw,
+        hasFront: true,
+        width: width * span(yaw),
+        depth: width * span(Math.PI / 2 - yaw),
+      })
+    }
+    let turn = 0
+    for (const step of [10, 5, 2]) {
+      if (budget < 2 * measured.length) break
+      for (const delta of [turn - step, turn + step]) {
+        if (!delta) continue
+        budget -= measured.length
+        const errors = measured.map((i) => score(orient(i, delta), i))
+        const next = errors.reduce((a, b) => a + b, 0) + (0.00022 * delta) ** 2
+        if (next < best * 0.94 && errors.every((v, j) => v <= initial[j] + 0.000012)) {
+          best = next
+          turn = delta
+        }
+      }
+    }
+    if (turn) for (const i of members) objects[i] = orient(i, turn)
+    for (const i of measured) {
+      const s = objects[i]
+      if (!['pagoda', 'building'].includes(s.kind) || marks[i].length < 3) continue
+      const roofs = marks[i].filter((m) => /^roof\d+(Left|Right)$/.test(m.name))
+      const candidates: ['taper' | 'overhang' | 'opening' | 'spire', number][] = []
+      if (s.kind === 'pagoda' && roofs.length >= 3 && marks[i].some((m) => m.name === 'spireTip')) {
+        candidates.push(['spire', 0.195])
+      }
+      if (roofs.length >= 3 && s.count > 1) candidates.push(['taper', s.kind === 'pagoda' ? 0.42 : 0])
+      if (roofs.length >= 2) candidates.push(['overhang', s.kind === 'pagoda' ? 0.45 : 0])
+      if (marks[i].some((m) => m.name === 'entrance' || m.name === 'entranceCenter'))
+        candidates.push(['opening', 0.5])
+      for (const [key, base] of candidates) {
+        // A finial can span several tiers. Two bounded increments allow
+        // the height fit to follow a large change in its proportions.
+        const passes = key === 'spire' ? 2 : 1
+        for (let pass = 0; pass < passes; pass++) {
+          if (budget < 2) break
+          const current = objects[i]
+          let error = score(current, i)
+          if (error < 0.00002) break
+          for (const step of [-0.12, 0.12]) {
+            const value = clamp(
+              (current.structure?.[key] ?? base) + step,
+              key === 'spire' ? 0.12 : 0,
+              key === 'spire' ? 0.47 : 1,
+            )
+            if (value === (current.structure?.[key] ?? base)) continue
+            budget--
+            const trial = fitSubject(scene, { ...current, structure: { ...current.structure, [key]: value } })
+            const next = score(trial, i)
+            if (next + 0.000003 < error * 0.94) {
+              objects[i] = trial
+              error = next
+            }
+          }
+          if (objects[i] === current) break
+        }
+      }
+    }
+  }
+  return fitApproaches({ ...scene, objects })
 }

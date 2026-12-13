@@ -314,7 +314,7 @@ async function run() {
       report.push({ name, stage: 'matching', ...summary(supported, 'result') })
     }
     report.push({ name, stage: 'prefit', ...summary(rows, 'prefit') })
-    report.push({ name, stage: 'V2', ...summary(rows, 'result') })
+    report.push({ name, stage: 'V3', ...summary(rows, 'result') })
   }
   compareGroup(
     'controlled',

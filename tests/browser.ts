@@ -194,6 +194,12 @@ async function run() {
   const background = await photo(bg.canvas),
     object = await photo(fg.canvas)
   const requests: RequestData[] = []
+  function references(request: RequestData, fixed: number) {
+    const projection = request.task === 'reframe' && request.prompt.includes('Image 3 is a partial projection')
+    const crops = Number(request.prompt.match(/The last (\d+) inputs are appearance crops only/)?.[1])
+    return crops >= 1 && crops <= 4 && request.images.length === fixed + Number(projection) + crops &&
+      request.images.slice(-crops).every(crop => crop.mimeType === 'image/png')
+  }
   const fixtures: Result[] = []
   const original = window.fetch
   window.fetch = async (url, init) => {
@@ -282,7 +288,7 @@ async function run() {
     fixtures.push(plan('',[walker]),{text:'', assets:[await photo(changed.canvas)]})
     const rendered = await renderSpatial(source,flat.canvas,scene,positions,{before:fg.canvas,after:bg.canvas},job.signal)
     const change = requests.at(-1)!
-    check(requests.length===calls+3 && requests.at(-2)?.task==='spatialPlan' && change.task==='mask' && change.images.length===3 &&
+    check(requests.length===calls+3 && requests.at(-2)?.task==='spatialPlan' && change.task==='mask' && references(change,3) &&
       change.images[1].mimeType==='image/png' && change.prompt.includes(walker.subject) && change.prompt.includes(walker.destination) &&
       change.prompt.includes('positions, scale, depth and occlusion'),
       'one masked image request includes the locked camera guide and moved subject')
@@ -306,7 +312,7 @@ async function run() {
       {before:fg.canvas,after:bg.canvas}, job.signal, frame)
     const shot = requests.at(-1)!
     check(
-      shot.images.length === 2 && shot.images[0].data === (await photo(flat.canvas)).data &&
+      references(shot, 2) && shot.images[0].data === (await photo(flat.canvas)).data &&
         shot.images[1].data === (await photo(bg.canvas, 1280, true)).data &&
         shot.prompt.includes('Match the camera angle') && shot.prompt.includes('image 2') &&
         shot.size === '2K' && !shot.prompt.includes('{'),
@@ -352,7 +358,7 @@ async function run() {
       planningJob.images[1].data === (await photo(bg.canvas,1280,true)).data &&
       planningJob.images[2].data === movedJob.images[1].data,
       'planning compares the photo and both gray views and the renderer gets the identical saved view')
-    check(requests.length === start+2 && movedJob.task === 'reframe' && movedJob.images.length === 2 &&
+    check(requests.length === start+2 && movedJob.task === 'reframe' && references(movedJob, 2) &&
       movedJob.images[0].data === (await photo(flat.canvas)).data &&
       movedJob.images[1].data === (await photo(fg.canvas, 1280, true)).data,
       'a combined edit uses the guide with the latest placements and the full source')

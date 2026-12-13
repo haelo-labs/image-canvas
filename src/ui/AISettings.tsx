@@ -91,8 +91,9 @@ export function AISettings({ ready, change, close }: Props) {
   </dialog>
 }
 
-export type Charge = { title: string; detail: string; accept: () => void; decline: () => void }
-export function ConfirmAI({ title, detail, accept, decline }: Charge) {
+export type Charge = { title: string; detail: string; step?: 'layout' | 'render'; accept: (review?: boolean) => void; decline: () => void }
+export function ConfirmAI({ title, detail, step, accept, decline }: Charge) {
+  const [review, setReview] = useState(false)
   const ref = useRef<HTMLDialogElement>(null)
   useLayoutEffect(() => {
     const dialog = ref.current!
@@ -103,10 +104,16 @@ export function ConfirmAI({ title, detail, accept, decline }: Charge) {
     onKeyDown={e => e.stopPropagation()}>
     <h2 id="charge-title">{title}</h2>
     <p>{detail}</p>
+    {step && <label className="visual-review">
+      <input type="checkbox" checked={review} onChange={event => setReview(event.currentTarget.checked)} />
+      <span>{step === 'layout' ? 'Double-check the 3D scene' : 'Check framing and fine details'}
+        <small>{step === 'layout' ? 'Compare the model with the photo and refine the fit.' : 'Compare the result with your photo and saved view. Flag differences without regenerating.'} Uses one extra paid Google analysis.</small>
+      </span>
+    </label>}
     <p>Estimates cover image outputs in USD. Google also bills inputs, planning and reasoning. <a href={pricing} target="_blank" rel="noreferrer">Check pricing</a></p>
     <div className="key-actions">
       <button className="fit" onClick={decline}>Cancel</button>
-      <button className="fit primary" onClick={accept}>Continue with AI</button>
+      <button className="fit primary" onClick={() => accept(review)}>Continue with AI</button>
     </div>
   </dialog>
 }

@@ -1,5 +1,7 @@
 # Spatial reconstruction V2
 
+This document records the V2 baseline. See [Spatial edit V3](spatial-v3.md) for the current pipeline, optional checks and live photo test.
+
 [Editor controls](guide.md#spatial-edit) · [Benchmark](#geometric-benchmark) · [Try a new photo](#try-a-new-photo) · [Files](#files)
 
 **Validation on 13 December 2026** used deterministic observations, simulated depth and local browser sessions. No live inference, paid retries, external photo transfers or changes to the promotional project were made. Accuracy on a new photograph and the quality of the final generated pixels remain unverified.

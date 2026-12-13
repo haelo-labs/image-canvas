@@ -8,6 +8,8 @@ import {
 } from '../document/model.ts'
 import { ratios, type Plan, type Task } from './protocol.ts'
 
+export const defaultIsolation = 'Extract the indicated object and reconstruct what is behind it.'
+
 // Keep precision and billing predictable. A new scene starts small, while
 // edits follow the detail of the target. Large stacks share the pixel budget.
 export function outputSize(task: Task, prompt: string, source?: Size, count = 1) {
@@ -118,6 +120,9 @@ No scene: choose image, transparent (isolated asset), layers (editable compositi
 Use reframe with target "scene" to change the camera viewpoint of an existing picture, even with a layer selected. This includes a shot from another side, a low or overhead angle, a camera orbit or a lens change. Reserve reframe for moving the camera. Turning or moving a subject alone is an ordinary object edit.
 Use variation for a new version of an existing composition, respecting identity and layout. Only set ratio on an existing scene for an explicit request to change aspect ratio or crop the whole scene. Never change framing on ordinary edits. Use keepSilhouette for editing just the appearance of an isolated subject when its outline should stay fixed.
 With a scene: use layers for decomposition, separating, isolating or making editable. Give names in back-to-front order starting with background, specifying only requested objects and the rest as one plate for selective extraction. Use svg for live typography conversion. insert adds an independent object. remove only for deletion of a complete existing independent layer. For an object within a flat photo use edit with inpainting. replace substitutes an entire independent subject. edit handles all other visual changes, including scene-wide style/lighting and open ended requests. For background changes target its layer. Set target to the exact layer ID for a single-layer operation; use the literal target "scene" for whole scene. A selected layer is the default target unless explicitly overridden. Never treat a single flat photo as an isolated object.
+For action layers on existing artwork set separationOnly true when the visible appearance should stay the same. Omit it if any redesign, substitution, recoloring or styling is requested.
+For an edit changing only illumination, exposure or time of day (e.g. sunset), set lightingOnly true. Use target "scene" for scene-wide light even with a layer selected. Never set lightingOnly for combined changes to content, materials, clothing, lettering, style, weather or geometry.
+For a single localized retouch or removal use edit with localBox [top,left,bottom,right], integer coordinates 0 to 1000 relative to the FULL first image, origin top left. Target the actual affected layer by ID when possible. Enclose the entire change including directly affected shadows, reflections and any newly exposed area. For example, putting a jacket over one arm or removing a jacket held in one hand needs the garment, hand and affected sleeve in the box. Exclude unrelated face, hat, logos and surroundings. Do not lock the silhouette when the outline must change. Omit localBox for scene-wide changes, uncertain bounds, multiple distant edits or lightingOnly.
 position for a precise geometry or order change: supply only changed absolute integer x,y,width,height or zero-based z. z controls overlap only. text for translation, font, fill or rewriting of a live text layer: provide changed content, font or hex color. extend for outpainting: edge left/right/top/bottom. If ambiguous preserve existing geometry.
 Scene: ${doc ? describe(doc) : 'none'}. Selected ID: ${JSON.stringify(selected?.id ?? null)}.
 User request: ${JSON.stringify(prompt)}`

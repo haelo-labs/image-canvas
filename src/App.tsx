@@ -20,7 +20,7 @@ import { LayerPicker } from './ui/LayerPicker.tsx'
 import { LayerOrder } from './ui/LayerOrder.tsx'
 import { finishLighting } from './document/lighting.ts'
 import { RenderStage, promptAspect, type Presentation } from './ui/RenderStage.tsx'
-import { analyzed, markSample, prepared } from './spatial/cache.ts'
+import { analyzed, chooseReview, markSample, prepared, type ReviewStep } from './spatial/cache.ts'
 import { AISettings, ConfirmAI, type Charge } from './ui/AISettings.tsx'
 import { connection } from './ai/connection.ts'
 import { count, measure } from './metrics.ts'
@@ -122,14 +122,17 @@ export default function App() {
     setSettings(true)
   }
   const approval = useRef<Charge | null>(null)
-  function approve(title: string, detail: string) {
+  function approve(title: string, detail: string, step?: ReviewStep) {
     return new Promise<boolean>(resolve => {
       const finish = (ok: boolean) => {
         approval.current = null
         setCharge(undefined)
         resolve(ok)
       }
-      approval.current = { title, detail, accept: () => finish(true), decline: () => finish(false) }
+      approval.current = { title, detail, step, accept: (review = false) => {
+        if (step && sessionDoc) chooseReview(sessionDoc, step, review)
+        finish(true)
+      }, decline: () => finish(false) }
       setCharge(approval.current)
     })
   }
@@ -664,7 +667,7 @@ export default function App() {
                   if (!controller.current || active.current) return
                   if (!prepared(sessionDoc) && !analyzed(sessionDoc)) {
                     if (!ready) return openSettings()
-                    if (!await approve('Build a 3D scene?', 'This sends a preview to Gemini 4 Neon for layout and Nano Banana 3 for a depth map. The 1K map costs about $0.034. Reopening this scene is free.')) return
+                    if (!await approve('Build a 3D scene?', 'Google analyzes a preview and estimates depth. The 1K map costs about $0.034. Reopening this scene is free.', 'layout')) return
                   }
                   cancel()
                   setPicker(null)
@@ -879,7 +882,7 @@ export default function App() {
           close={() => setSpatialEditor(undefined)}
           confirmRender={async () => {
             if (!ready) { openSettings(); return false }
-            return approve('Render the photo?', 'Google will use your picture and placement guides. One 1K or 2K output costs about $0.034 to $0.05.')
+            return approve('Render the photo?', 'Google will use your picture, detail crops and placement guides. One 1K or 2K output costs about $0.034 to $0.05.', 'render')
           }}
           apply={async (work, description) => {
             const ok = await run((signal, status) => measure('render', signal, () => work(signal, status)),

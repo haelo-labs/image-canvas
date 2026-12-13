@@ -128,7 +128,10 @@ function connect(system: ReturnType<typeof spatialSystem>, scene: Reconstruction
     b = scene.objects[j]
   const aa = proxy(a).anchors
   const tolerance = (0.002 + 0.0015 * Math.min(5, a.height)) / r.confidence ** 3
-  const maxGap = clamp(0.06 + 0.13 * Math.max(a.height, b?.height ?? 0), 0.12, 0.8)
+  const range = Math.abs(dot(minus(a.origin, scene.original.eye), system.forward))
+  const shared = a.observation?.group && a.observation.group === b?.observation?.group
+  const allowance = r.confidence >= 0.8 ? Math.min(shared ? 0.35 : 0.18, range * (shared ? 0.04 : 0.02)) : 0
+  const maxGap = clamp(0.06 + 0.13 * Math.max(a.height, b?.height ?? 0) + allowance, 0.12, 0.8)
   const contact = support(r) ? contactPoint(a, r) : undefined
   if (j === -1) {
     if (
@@ -156,7 +159,10 @@ function connect(system: ReturnType<typeof spatialSystem>, scene: Reconstruction
   if (support(r)) {
     if (!contact) return false
     const point = plus(a.origin, contact)
-    const surface = supportAt(b, point, anchorB)
+    // A small gap in the initial depth estimate may leave a contact just
+    // beyond its platform. Admit the hypothesis, then require a strict
+    // finite contact on the solved geometry before accepting it.
+    const surface = supportAt(b, point, anchorB, Math.min(allowance, 0.12 * Math.min(b.depth, b.width)))
     if (!surface || Math.abs(point.y - b.origin.y - surface.center.y) > maxGap) return false
     system.add(i, contact, j, surface.center, up, tolerance)
     between(contact, surface.center, right(surface.yaw), surface.width * 0.49)
@@ -222,7 +228,7 @@ function connect(system: ReturnType<typeof spatialSystem>, scene: Reconstruction
     const side = anchorB === 'leftEdge' || anchorB === 'rightEdge'
     const along = side ? z : x
     const half = span(b, along) / 2
-    if (Math.abs(dot(delta, along)) > half) return false
+    if (Math.abs(dot(delta, along)) > half + allowance) return false
     axes = [up, side ? x : z]
   } else if (kind === 'sharesCenterline' || kind === 'openingFor')
     axes = [kind === 'openingFor' ? right(a.yaw) : x]
@@ -261,12 +267,9 @@ function separate(system: ReturnType<typeof spatialSystem>, scene: Reconstructio
     }
 }
 
-export function solveScene(input: Reconstruction) {
-  const count = input.relations?.length ?? 0
-  const fallback = { scene: input, accepted: 0, rejected: count }
-  if (!count || input.objects.length > 24) return fallback
-  const links = consistent(input)
-  if (!links.length) return fallback
+type Validation = (scene: Reconstruction) => boolean
+
+function joint(input: Reconstruction, links: Link[], validate?: Validation) {
   const scene = { ...input, objects: input.objects.slice() }
   const aligned = links.filter((r) => orientation(r) && align(scene, r))
   const ready = links.filter((r) => !orientation(r))
@@ -280,18 +283,81 @@ export function solveScene(input: Reconstruction) {
     return false
   })
   const accepted = aligned.length + used.length
-  if (!accepted) return fallback
+  if (!accepted) return
   separate(system, scene, used)
-  scene.objects = system.result()
-  for (const r of used) {
-    if (r.j < 0 || !support(r)) continue
-    const a = scene.objects[r.i],
-      b = scene.objects[r.j]
-    if (!supportAt(b, plus(a.origin, contactPoint(a, r)), r.anchorB)) return fallback
+  function valid(objects: Subject[]) {
+    const trial = { ...scene, objects }
+    for (const r of used) {
+      if (r.j < 0 || !support(r)) continue
+      const a = objects[r.i],
+        b = objects[r.j]
+      const point = plus(a.origin, contactPoint(a, r))
+      const surface = supportAt(b, point, r.anchorB)
+      if (!surface || Math.abs(point.y - b.origin.y - surface.center.y) > 0.045) return false
+    }
+    return plausible(input, trial, system.reference) && (!validate || validate(trial))
   }
-  if (!plausible(input, scene, system.reference)) return fallback
+  let objects = system.result()
+  if (!valid(objects)) {
+    // Residual landmarks and the map already influenced the initial fit.
+    // Retry just the physical links with edge preservation. The held-out
+    // depth and photo tests remain mandatory for the second proposal.
+    if (!input.field && !input.objects.some((s) => s.observation?.landmarks.length)) return
+    objects = system.result(false)
+    if (!valid(objects)) return
+  }
+  scene.objects = objects
   // Retain original evidence separately. A rejected support must not later
   // become a ground plane, a snap target or a planning instruction.
   scene.relations = [...aligned, ...used].map(({ i, j, ...relation }) => relation)
-  return { scene, accepted, rejected: count - accepted }
+  return scene
+}
+
+// Connected assemblies share one solve. Split a failed proposal only along
+// independent components, so one bad support cannot discard a sound group.
+// Check every component in the full scene to retain foreground occlusion.
+export function solveScene(input: Reconstruction, validate?: Validation) {
+  const count = input.relations?.length ?? 0
+  const fallback = { scene: input, accepted: 0, rejected: count }
+  if (!count || input.objects.length > 24) return fallback
+  const links = consistent(input)
+  if (!links.length) return fallback
+  const combined = joint(input, links, validate)
+  if (combined) {
+    const accepted = combined.relations!.length
+    return { scene: combined, accepted, rejected: count - accepted }
+  }
+  const roots = input.objects.map((_, i) => i)
+  const unite = (a: number, b: number) => {
+    const prev = roots[a],
+      next = b < 0 ? -1 : roots[b]
+    for (let i = 0; i < roots.length; i++)
+      if (roots[i] === prev || roots[i] === next) roots[i] = Math.min(prev, next)
+  }
+  for (const { i, j } of links) unite(i, j)
+  input.objects.forEach((s, i) => {
+    const group = s.observation?.group
+    if (group)
+      unite(
+        i,
+        input.objects.findIndex((v) => v.observation?.group === group),
+      )
+  })
+  const groups = new Map<number, Link[]>()
+  for (const link of links) {
+    const key = roots[link.i]
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key)!.push(link)
+  }
+  if (groups.size < 2) return fallback
+  let scene = input
+  const relations: Relation[] = []
+  for (const subset of groups.values()) {
+    const result = joint(scene, subset, validate)
+    if (!result) continue
+    relations.push(...result.relations!)
+    scene = result
+  }
+  const accepted = relations.length
+  return accepted ? { scene: { ...scene, relations }, accepted, rejected: count - accepted } : fallback
 }

@@ -676,6 +676,9 @@ dialog.discard { color-scheme: dark; color: #f7f7f9; text-align: left }
   border-radius:14px; background:#101013; font:inherit; font-size:1rem; color:inherit;
 }
 .ai-settings input:focus-visible { outline:2px solid #c5bef8 }
+.ai-settings label.visual-review { display:flex; gap:12px; align-items:flex-start; cursor:pointer }
+.ai-settings .visual-review input { flex:none; margin:3px 0 0; width:17px; height:17px; accent-color:#cec6ff }
+.visual-review small { display:block; font-size:.875rem; font-weight:400; margin-top:3px; color:#c0c0c8 }
 .ai-settings [role=alert] { color:#ffb3af }
 .key-actions { display:flex; justify-content:flex-end; gap:9px; margin:18px 0 }
 .key-actions .fit, .privacy .fit { font-size:.875rem; padding:0 16px }

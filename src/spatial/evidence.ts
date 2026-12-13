@@ -1,4 +1,5 @@
 import type { Position } from './model.ts'
+import type { Rect } from '../document/model.ts'
 
 // All internal measurements are metres, radians, or fractions of the original
 // frame (x right, y down). Only the wire representation uses integers.
@@ -37,6 +38,8 @@ export type Edge = 'visible' | 'cropped' | 'hidden'
 export interface Observation {
   id: number
   group?: number
+  axis?: number
+  details?: { name: string; box: Rect; text?: string }[]
   role?: string
   strategy: 'solid' | 'surface' | 'hybrid'
   confidence: number
@@ -45,6 +48,7 @@ export interface Observation {
   landmarks: Landmark[]
 }
 export interface Structure {
+  spire?: number
   overhang?: number
   pitch?: number
   taper?: number

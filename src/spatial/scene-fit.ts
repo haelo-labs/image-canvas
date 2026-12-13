@@ -85,7 +85,7 @@ export function spatialSystem(scene: Reconstruction, baseline: Reconstruction) {
     ]
   }
 
-  function imageConstraints(i: number) {
+  function imageConstraints(i: number, fitResiduals: boolean) {
     const s = objects[i],
       mesh = proxy(s),
       obs = s.observation
@@ -122,6 +122,7 @@ export function spatialSystem(scene: Reconstruction, baseline: Reconstruction) {
       // must not become an artificial translation of the entire assembly.
       screen(local, horizontal, side ? bounds[edge] : current[edge], tolerance / weight, side)
     })
+    if (!fitResiduals) return
     for (const point of obs?.landmarks ?? []) {
       const a = mesh.anchors[point.name]
       if (!a || point.inferred || point.end || point.confidence < 0.55) continue
@@ -133,19 +134,39 @@ export function spatialSystem(scene: Reconstruction, baseline: Reconstruction) {
     }
   }
 
-  function result() {
+  function result(fitResiduals = true) {
+    const initial = rows.length
+    // A group means one rigid assembly, not an instruction to put every
+    // member at the same height. Share fractional range corrections while
+    // retaining freedom for contact, displacement and measured depth.
+    const groups = new Map<number, number>()
+    for (const i of active) {
+      const obs = objects[i].observation
+      if (!obs?.group || obs.confidence < 0.6 || !objects[i].footprintRatio) continue
+      const j = groups.get(obs.group)
+      if (j === undefined) groups.set(obs.group, i)
+      else
+        rows.push({
+          offset: 0,
+          terms: [
+            [5 * i, sigma[i][0] / 0.045],
+            [5 * j, -sigma[j][0] / 0.045],
+          ],
+        })
+    }
     active.forEach((i) => {
-      imageConstraints(i)
+      imageConstraints(i, fitResiduals)
       // One robust depth observation per solid, regardless of pixel area.
       // Keep optical ranges tied to visible material, not the footprint.
       const readings = reference?.[i].samples
-      if (objects[i] !== baseline.objects[i] || !readings || readings.length < 12) return
+      if (!fitResiduals || objects[i] !== baseline.objects[i] || !readings || readings.length < 12) return
       readings.sort((a, b) => a.measured / a.depth - b.measured / b.depth)
       const sample = readings[readings.length >> 1]
       const local = minus(camera.unproject(sample.u, sample.v, sample.depth), objects[i].origin)
       add(i, local, -1, original.eye, forward, 0.045 * sample.depth, -sample.measured)
     })
     const x = solve(rows, objects.length * 5)
+    rows.length = initial
     return objects.map((s, i) => {
       if (!active.has(i)) return s
       const [ds, dx, dy, dz, dh] = sigma[i].map((sd, k) => sd * x[i * 5 + k])

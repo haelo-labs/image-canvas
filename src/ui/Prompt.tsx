@@ -17,6 +17,7 @@ import type { ImageDocument, Layer } from '../document/model.ts'
 import { textStyle } from '../document/svg.ts'
 import type { Photo } from '../ai/protocol.ts'
 import { photo } from '../ai/client.ts'
+import { defaultIsolation } from '../ai/intent.ts'
 import { openPhoto } from '../document/photo.ts'
 import type { Options } from '../ai/edit.ts'
 import { Menu } from './Menu.tsx'
@@ -163,9 +164,7 @@ export function Prompt(props: Props) {
   }
   function submit() {
     if (pending || adding) return
-    const text = prompt.trim() || (mark?.kind === 'isolate'
-      ? 'Extract the indicated object and reconstruct what is behind it.'
-      : '')
+    const text = prompt.trim() || (mark?.kind === 'isolate' ? defaultIsolation : '')
     if (!text) {
       field.current?.focus()
       return
