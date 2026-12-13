@@ -49,7 +49,7 @@ export function Help() {
         <footer>
           <a href="https://github.com/haelo-labs/image-canvas/blob/main/docs/guide.md" target="_blank" rel="noreferrer">Full guide</a>
           <a href="https://github.com/haelo-labs/image-canvas" target="_blank" rel="noreferrer">GitHub · MIT license</a>
-          <p>By Haelō Labs. {independence}</p>
+          <p>By <a href="https://haelolabs.ai" target="_blank" rel="noreferrer">Haelō Labs</a>. {independence}</p>
         </footer>
       </div>
     </dialog>

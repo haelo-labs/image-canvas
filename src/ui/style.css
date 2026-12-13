@@ -531,7 +531,7 @@ p { color: #b5b5bf; margin: 10px 0 0 }
 .sheet details p { margin: 0 0 12px }
 .sheet footer { border-top: 1px solid #ffffff16; padding-top: 15px; font-size: .8125rem; color: #b5b5bf }
 .sheet footer p { text-wrap: balance }
-.sheet footer a { font-size: .875rem; margin-right: 15px }
+.sheet footer > a { font-size: .875rem; margin-right: 15px }
 @media (max-width: 680px) {
   header { top: max(16px, env(safe-area-inset-top)) }
   .brand { gap: 8px; font-size: 15px }
