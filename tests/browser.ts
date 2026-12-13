@@ -4,7 +4,7 @@ import { promptAspect } from '../src/ui/RenderStage.tsx'
 import { finishLighting, matchLighting, artwork } from '../src/document/lighting.ts'
 import { makeEdit, type Job } from '../src/ai/edit.ts'
 import { relight } from '../src/ai/relight.ts'
-import { generate, photo } from '../src/ai/client.ts'
+import { configured, generate, photo } from '../src/ai/client.ts'
 import { flatten, layerMask, surface } from '../src/document/composite.ts'
 import { archive, svgExport } from '../src/document/export.ts'
 import { dispose, importFile } from '../src/document/import.ts'
@@ -198,6 +198,7 @@ async function run() {
   const original = window.fetch
   window.fetch = async (url, init) => {
     if (url !== '/api/canvas') throw new Error('Unexpected request')
+    if (new Headers(init?.headers).get('X-Canvas-Status')) return Response.json({ configured: true })
     requests.push(JSON.parse(String(init?.body)))
     const response = fixtures.shift()
     if (!response) throw new Error('No matching fixture')
@@ -211,6 +212,7 @@ async function run() {
     return Response.json(response)
   }
   try {
+    await configured()
     const job: Job = {
       options: { prompt: 'Create a square print', references: [object] },
       configured: true,

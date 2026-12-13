@@ -132,7 +132,7 @@ export function Prompt(props: Props) {
   const file = useRef<HTMLInputElement>(null)
   const field = useRef<HTMLTextAreaElement>(null)
   const action = mark?.kind === 'isolate' ? 'Isolate' : doc ? 'Apply' : 'Generate'
-  const hint = ready ? action : 'Local mode · Add an API key to enable AI'
+  const hint = ready ? action + ' · Google bills AI requests' : 'Connect your Google API key for AI edits'
   const live = textStyle(layer)
   useEffect(() => {
     const el = field.current!
@@ -298,7 +298,7 @@ export function Prompt(props: Props) {
           value={pending ? '' : prompt}
           onChange={(e) => setPrompt(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            if (e.key === 'Enter' && !e.repeat && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault()
               void submit()
             }

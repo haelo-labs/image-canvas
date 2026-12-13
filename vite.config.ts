@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { api } from './server/gemini.ts'
 import { loadEnv, defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -24,11 +25,12 @@ const portable: Plugin = {
 }
 
 function localAI(mode: string): Plugin {
-  const key = loadEnv(mode, process.cwd(), 'GEMINI_API_KEY').GEMINI_API_KEY?.trim()
+  // The personal .env key requires an explicit, loopback-only dev session.
+  const key = mode === 'private' ? loadEnv(mode, process.cwd(), 'GEMINI_API_KEY').GEMINI_API_KEY?.trim() : undefined
   return {
     name: 'local-gemini',
     configureServer(server) { server.middlewares.use(api(key)) },
-    configurePreviewServer(server) { server.middlewares.use(api(key)) },
+
   }
 }
 
@@ -44,7 +46,12 @@ export default defineConfig(({ mode }) => ({
       'three/addons/utils/BufferGeometryUtils.js',
     ],
   },
-  plugins: [react(), localAI(mode), mode === 'portable' && portable],
+  plugins: [react(), localAI(mode), mode === 'portable' && portable, mode === 'production' && {
+    name: 'sharing-preview',
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'preview.jpg', source: readFileSync('docs/image-canvas.jpg') })
+    },
+  }],
   build: mode === 'portable' ? {
     outDir: 'offline',
     assetsInlineLimit: 4 * 1024 * 1024,

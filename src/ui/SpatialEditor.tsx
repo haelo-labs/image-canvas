@@ -28,6 +28,7 @@ import {
   type Position,
   type Reconstruction,
 } from '../spatial/model.ts'
+import { prepared } from '../spatial/cache.ts'
 import { settle } from '../spatial/support.ts'
 import { lens } from '../spatial/lens.ts'
 import { analyze, analyzed, renderSpatial } from '../spatial/render.ts'
@@ -38,6 +39,7 @@ type Props = {
   doc: ImageDocument
   source: HTMLCanvasElement
   close: () => void
+  confirmRender: () => Promise<boolean>
   apply: (
     work: (signal: AbortSignal, status: (s: string) => void) => Promise<Change>,
     description: string,
@@ -47,7 +49,7 @@ type Snapshot = { positions: Placements; framing: Framing | null }
 type History = { past: Snapshot[]; present: Snapshot; future: Snapshot[] }
 const message = (e: unknown) => (e instanceof Error ? e.message : 'Couldn’t open the 3D scene.')
 
-export function SpatialEditor({ doc, source, close, apply }: Props) {
+export function SpatialEditor({ doc, source, close, apply, confirmRender }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const preview = useRef<HTMLCanvasElement>(null)
@@ -131,7 +133,7 @@ export function SpatialEditor({ doc, source, close, apply }: Props) {
       job.signal.throwIfAborted()
       // Verify a usable 3D context before paying for scene analysis.
       renderer = createStudio(canvas.current!)
-      if (!analyzed(doc)) finishLoading = loadingScene(renderer)
+      if (!prepared(doc) && !analyzed(doc)) finishLoading = loadingScene(renderer)
       const data = await analyze(doc, source, job.signal).finally(() => {
         finishLoading?.()
         finishLoading = undefined
@@ -214,6 +216,7 @@ export function SpatialEditor({ doc, source, close, apply }: Props) {
   }
   async function render() {
     if (!model || !view.current || !changed || composing || inspect || rendering) return
+    if (!await confirmRender()) return
     setError('')
     const edits = changes(model, positions)
     const summary = [
@@ -284,20 +287,20 @@ export function SpatialEditor({ doc, source, close, apply }: Props) {
             <Box size={18} /> Spatial edit{' '}
             <span
               title={
-                model &&
+                prepared(doc) ? 'Prepared sample · Explore without Google AI' : model &&
                 (model.depthSource === 'map'
                   ? 'Scene layout refined with a depth map'
                   : 'Using scene layout only. No usable depth map was returned.')
               }
             >
-              Estimated 3D
+              {prepared(doc) ? 'Prepared sample' : 'Estimated 3D'}
             </span>
           </div>
           <button
             className="studio-done"
             disabled={!changed || inspect}
             onClick={render}
-            title={changed ? 'Render from the photo camera' : 'Move or remove an object, or reframe the photo'}
+            title={changed ? 'Render with Google AI · Billed by Google' : 'Move or remove an object, or reframe the photo'}
           >
             <Check size={16} /> Done &amp; render
           </button>
@@ -314,13 +317,13 @@ export function SpatialEditor({ doc, source, close, apply }: Props) {
                   setAttempt((a) => a + 1)
                 }}
               >
-                Retry
+                {prepared(doc) ? 'Retry' : 'Retry with AI'}
               </button>
             </>
           ) : (
             <>
-              Building your 3D scene
-              <small>Estimating shapes and depth from your picture…</small>
+              {prepared(doc) ? 'Opening the prepared scene…' : <>Building your 3D scene
+              <small>Estimating shapes and depth from your picture…</small></>}
               <button onClick={close}>Cancel</button>
             </>
           )}

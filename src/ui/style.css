@@ -667,3 +667,27 @@ dialog.discard { color-scheme: dark; color: #f7f7f9; text-align: left }
   .editing .brand { display:none }
   .editing header { justify-content:center; left:4px; right:4px }
 }
+
+.ai-settings, .privacy { font-size: .9rem; line-height: 1.5 }
+.ai-settings a, .sheet a, .privacy summary { color: #cec6ff; text-underline-offset: 3px }
+.ai-settings label { display: block; margin-top: 20px; font-weight: 500 }
+.ai-settings input {
+  display:block; width:100%; margin-top:7px; padding:12px 14px; border:1px solid #ffffff25;
+  border-radius:14px; background:#101013; font:inherit; font-size:1rem; color:inherit;
+}
+.ai-settings input:focus-visible { outline:2px solid #c5bef8 }
+.ai-settings [role=alert] { color:#ffb3af }
+.key-actions { display:flex; justify-content:flex-end; gap:9px; margin:18px 0 }
+.key-actions .fit, .privacy .fit { font-size:.875rem; padding:0 16px }
+.key-actions .primary { color:#191625; background:#cec6ff }
+.key-actions .primary:disabled { opacity:.6 }
+.privacy { margin-top:18px; border-top:1px solid #ffffff16; padding-top:14px }
+.privacy summary { cursor:pointer }
+.privacy .fit { margin-top:12px }
+.key-button[aria-pressed=true] { color:#d3cbff; background:#c5bef820 }
+.relight-action { pointer-events:auto; color:#d3cbff; white-space:nowrap; gap:6px; font-size:.875rem }
+@media (max-width:900px) { .editing .start-fresh span { display:none } }
+@media (max-width:820px) { .editing .spatial-entry span { display:none } }
+@media (max-width:680px) { .editing .actions { gap:1px } }
+.compatibility { padding:10vh 8vw; line-height:1.55; max-width:42rem; margin:auto }
+.compatibility a { color:#cec6ff }

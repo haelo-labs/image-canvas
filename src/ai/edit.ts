@@ -1,3 +1,4 @@
+import { count, measure, type Job as Operation } from '../metrics.ts'
 import { artwork } from '../document/lighting.ts'
 import { workingSize } from '../document/photo.ts'
 import { alphaBounds, flatten } from '../document/composite.ts'
@@ -38,6 +39,7 @@ export interface Job {
   layer?: Layer
   options: Options
   configured: boolean
+  confirmLayers?: (size: string, count: number) => Promise<void>
   status: (s: string) => void
   preview?: (target?: string, ratio?: string) => void
   signal: AbortSignal
@@ -100,6 +102,16 @@ function extend(doc: ImageDocument, edge: Plan['edge']) {
 }
 
 export async function makeEdit(job: Job): Promise<Change> {
+  const { doc, layer, options } = job
+  if (doc && !options.mark && !options.references.length) {
+    const result = localCommand(options.prompt, doc, layer)
+    if (result) return { doc: result, label: 'Layer updated', target: layer?.id, moved: layer?.id }
+  }
+  if (!job.configured) throw new Error(missingKey)
+  return measure(doc ? 'edit' : 'generate', job.signal, classify => paidEdit(job, classify))
+}
+
+async function paidEdit(job: Job, classify: (name: Operation) => void): Promise<Change> {
   const { doc, layer, signal, options, status } = job
   const { prompt, mark, references } = options
   const owned = new Set<ImageBitmap>()
@@ -135,11 +147,6 @@ export async function makeEdit(job: Job): Promise<Change> {
     })
   }
   try {
-    if (doc && !mark && !references.length) {
-      const result = localCommand(prompt, doc, layer)
-      if (result) return { ...finish(result, 'Layer updated', layer?.id), moved: layer?.id }
-    }
-    if (!job.configured) throw new Error(missingKey)
     if (mark) {
       const { width, height } = mark.canvas
       if (!alphaBounds(mark.canvas.getContext('2d')!.getImageData(0, 0, width, height).data, width, height))
@@ -215,6 +222,8 @@ export async function makeEdit(job: Job): Promise<Change> {
       job.preview?.(single ? selected.id : undefined, !doc || action === 'variation' && !single ? ratio : undefined)
       const images = [...inputs, ...references]
       if (images.length > 14) throw new Error('Remove a reference or edit a smaller group of layers.')
+      if (task === 'layers') await job.confirmLayers?.(size, action === 'layers' ? plan.names?.length || 4 : active.length)
+      signal.throwIfAborted()
       const result = await generate(
         {
           task,
@@ -270,6 +279,10 @@ export async function makeEdit(job: Job): Promise<Change> {
       const inputs = target ? [await photo(artwork(target), 2048, true)] : []
       if (mark && base) inputs.push(await photo(guide(base, mark.canvas)))
       const transparent = target && coverage(target.image).transparent > 0
+      if (doc) {
+        classify('layers')
+        count('layersRequested')
+      }
       const result = await render(
         'layers',
         [

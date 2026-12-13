@@ -17,22 +17,17 @@ npm ci
 npm run dev
 ```
 
-Open the local URL printed in your terminal and click **Try sample**. Select the red sail, drag it across the lake, then click **Expand 9 layers**. No API key needed.
+Open the local URL printed in your terminal and click **Try sample**. Select the red sail, drag it across the lake, then click **Expand 9 layers**. Choose **Spatial edit** to explore the prepared 3D scene, move the boat and reframe the camera. No API key needed. Save a layered ZIP before closing the tab.
 
 ## Use your own Gemini API key
 
-1. [Copy or create a key in AI Studio](https://aistudio.google.com/apikey) for a project with [billing enabled](https://aistudio.google.com/docs/billing#setup-billing).
-2. Create `.env.local` next to `package.json` and replace `your_key_here` with your key.
+1. [Create a key in Google AI Studio](https://aistudio.google.com/apikey) for a [paid project](https://aistudio.google.com/docs/billing#setup-billing) with access to Gemini 4 Neon and Nano Banana 3. Restrict it to the Gemini API. Check [eligibility and terms](https://aistudio.google.com/docs/terms) before connecting.
+2. Open the key icon on a trusted HTTPS site or localhost. Paste the key and click **Connect**. Two model lookups check access without generating an image. Submit the edit when you are ready.
+3. Use **Disconnect** to remove or replace the key. Reloading clears it too. Save the document first.
 
-   ```dotenv
-   GEMINI_API_KEY=your_key_here
-   ```
+The browser sends the key directly to Google and keeps it in page memory. Only use a browser and extensions you trust. Google bills your project for [AI actions](docs/guide.md#what-gets-sent). Moving, resizing, reordering and adjusting the camera stay local. **AI relight** and rendering a new photo are optional paid actions.
 
-3. Save the file. Press **Ctrl+C** in the terminal, run `npm run dev` again and reload the page.
-
-Hover over the send arrow. **Generate** or **Apply** means the server found a key. [Still in Local mode?](docs/guide.md#api-key-troubleshooting)
-
-> **Keep your key private.** Git ignores `.env.local`. AI edits send images and prompts to Gemini and [are billed to your project](https://aistudio.google.com/docs/pricing#gemini-nano-banana-3). This includes [automatic relighting](docs/guide.md#what-gets-sent) when you deselect a moved or resized layer or collapse a reordered stack.
+[Connection help](docs/guide.md#api-key-troubleshooting) · [Self-hosting, private server mode and deployment](docs/deployment.md)
 
 ## What to try with AI
 

@@ -1,11 +1,11 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type DragEvent } from 'react'
-import { Box, Brush, Eye, FilePlus2, Layers, LoaderCircle, Scan, X, Undo2, Redo2, Check } from 'lucide-react'
+import { Box, Brush, Eye, KeyRound, FilePlus2, Layers, LoaderCircle, Scan, X, Undo2, Redo2, Check } from 'lucide-react'
 import { dispose, importFile, type ImportedDocument } from './document/import.ts'
 import type { ImageDocument } from './document/model.ts'
 import { createRenderer, prepare } from './canvas/renderer.ts'
 import { bindCanvas, type Picker, type SettlePlacement, type ViewInfo } from './canvas/interactions.ts'
 import { DropSymbol } from './ui/DropSymbol.tsx'
-import { configured, upscale } from './ai/client.ts'
+import { configured, missingKey, needsStep, upscale } from './ai/client.ts'
 import { relight } from './ai/relight.ts'
 import { discard, makeEdit, type Change, type Options } from './ai/edit.ts'
 import { remove } from './ai/intent.ts'
@@ -20,7 +20,10 @@ import { LayerPicker } from './ui/LayerPicker.tsx'
 import { LayerOrder } from './ui/LayerOrder.tsx'
 import { finishLighting } from './document/lighting.ts'
 import { RenderStage, promptAspect, type Presentation } from './ui/RenderStage.tsx'
-import { analyzed } from './spatial/cache.ts'
+import { analyzed, markSample, prepared } from './spatial/cache.ts'
+import { AISettings, ConfirmAI, type Charge } from './ui/AISettings.tsx'
+import { connection } from './ai/connection.ts'
+import { count, measure } from './metrics.ts'
 
 import logo from './assets/mark.svg'
 import thumb from './assets/last-light.webp'
@@ -111,6 +114,25 @@ export default function App() {
   const [error, setError] = useState('')
   const depth = useRef(0)
   const [ready, setReady] = useState(false)
+  const [settings, setSettings] = useState(false)
+  const [charge, setCharge] = useState<Charge>()
+  const [lighting, setLighting] = useState<{ doc: ImageDocument; placements: Map<string, ImageDocument> }>()
+  function openSettings() {
+    count('settings')
+    setSettings(true)
+  }
+  const approval = useRef<Charge | null>(null)
+  function approve(title: string, detail: string) {
+    return new Promise<boolean>(resolve => {
+      const finish = (ok: boolean) => {
+        approval.current = null
+        setCharge(undefined)
+        resolve(ok)
+      }
+      approval.current = { title, detail, accept: () => finish(true), decline: () => finish(false) }
+      setCharge(approval.current)
+    })
+  }
   const [progress, setProgress] = useState('')
   const [done, setDone] = useState('')
   const [stage, setStage] = useState<Presentation>()
@@ -155,14 +177,27 @@ export default function App() {
 
   useEffect(() => {
     void configured().then(setReady)
+    const hide = () => {
+      connection.disconnect()
+      setReady(false)
+      setSettings(false)
+      approval.current?.decline()
+      cancel()
+    }
+    window.addEventListener('pagehide', hide)
     return () => {
+      window.removeEventListener('pagehide', hide)
+      connection.disconnect()
       active.current?.abort()
       clearResult()
     }
   }, [])
 
-  // The key check can finish after the canvas has mounted. Read current
-  // availability without rebuilding the renderer or clearing its history.
+  useEffect(() => {
+    if (info?.expanded) count('expanded')
+  }, [info?.expanded])
+
+  // Deselecting or collapsing always settles locally. AI relighting is opt-in.
   const settlePlacement = useEffectEvent<SettlePlacement>((current, placements, bounds) => {
     if (active.current || pendingResult.current) return
     const ids = [...placements.keys()]
@@ -171,18 +206,11 @@ export default function App() {
       await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
       signal.throwIfAborted()
       const local = finishLighting(current, placements, bounds)
-      if (ready) {
-        try {
-          return { doc: await relight(local, placements, signal), label: '' }
-        } catch {
-          signal.throwIfAborted()
-          return { doc: local, label: 'AI lighting unavailable. Applied local lighting.' }
-        }
-      }
       const sweep = hostRef.current?.parentElement?.querySelector('.relighting .render-ink')?.getAnimations()
         .find(animation => animation instanceof CSSAnimation && animation.animationName === 'light-pass')
       if (sweep) await sweep.finished.catch(() => {})
       signal.throwIfAborted()
+      setLighting({ doc: local, placements })
       return { doc: local, label: '' }
     }, current, { layers: ids, placement: true })
   })
@@ -197,6 +225,7 @@ export default function App() {
       renderer,
       session.document,
       (next) => {
+        setLighting(previous => previous?.doc === next ? previous : undefined)
         session.edited = true
         session.document = next
         cancel()
@@ -240,6 +269,7 @@ export default function App() {
 
   useEffect(() => {
     function key(e: KeyboardEvent) {
+      if (settings || charge) return
       if (stage || original) {
         if (e.key === 'Escape') {
           if (original) setOriginal(false)
@@ -301,6 +331,7 @@ export default function App() {
     setPicker(null)
     setBlank(false)
     setMark(undefined)
+    setLighting(undefined)
     setSession({ document, original, assets, generated, reveal, generation: crypto.randomUUID() })
     if (original && (original.width !== document.width || original.height !== document.height))
       setDone(`Opened a ${document.width} × ${document.height} working copy. Original available in Export.`)
@@ -365,6 +396,10 @@ export default function App() {
         clearDraft?.()
         return true
       }
+      if (message === missingKey) {
+        openSettings()
+        return false
+      }
       if (presentation?.spatial) throw e
       setError(message)
       if (ready && !presentation?.placement)
@@ -392,7 +427,10 @@ export default function App() {
     if (!saved) return
     try {
       const file = await archive(saved.result.doc)
-      if (pendingResult.current === saved) download(file, saved.result.doc.name + '-result.zip')
+      if (pendingResult.current === saved) {
+        download(file, saved.result.doc.name + '-result.zip')
+        count('export')
+      }
     } catch (e) {
       if (pendingResult.current === saved)
         setError(e instanceof Error ? e.message : 'Couldn’t save the result.')
@@ -406,6 +444,12 @@ export default function App() {
     }
     void run((signal, status) => makeEdit({
       doc: sessionDoc, layer, options, configured: ready, signal, status,
+      confirmLayers: async (size, plates) => {
+        const price = (plates * (size === '1K' ? 0.0336 : 0.0504)).toFixed(2)
+        const ok = await approve('Create separate layers?', `For example, ${plates} outputs at ${size} cost about $${price}. The actual number of layers can vary.`)
+        if (!ok) cancel()
+        signal.throwIfAborted()
+      },
       preview: (id, ratio) => {
         if (signal.aborted) return
         setStage({
@@ -423,17 +467,24 @@ export default function App() {
     setDone(before ? 'After edit' : 'Before edit')
   }
 
-  function save(format: string) {
+  async function save(format: string) {
     if (!sessionDoc) return
+    if (format === '2K' || format === '4K' || format === '8K') {
+      if (!ready) return openSettings()
+      const step = format === '8K' && needsStep(sessionDoc.width, sessionDoc.height)
+      const estimate = format === '2K' ? '0.05' : format === '4K' ? '0.11' : step ? '0.39' : '0.34'
+      if (!await approve('Upscale to ' + format + '?', `About $${estimate} for ${step ? 'two outputs including a 2K intermediate' : 'one output'}.`)) return
+    }
     void run(async (signal, status) => {
       if (format === '2K' || format === '4K' || format === '8K') {
-        const blob = await upscale(flatten(sessionDoc), format, signal, status)
+        const blob = await measure('upscale', signal, () => upscale(flatten(sessionDoc), format, signal, status))
         signal.throwIfAborted()
         download(blob, sessionDoc.name + '-' + format + (blob.type === 'image/jpeg' ? '.jpg' : '.png'))
       } else {
         status('Preparing export…')
         await exportFile(sessionDoc, format, layer, signal)
       }
+      count('export')
     })
   }
   function requestReset(next: 'fresh' | File) {
@@ -449,6 +500,7 @@ export default function App() {
     setMark(undefined)
     setBlank(false)
     setWorkspace((value) => value + 1)
+    setLighting(undefined)
     setSession(null)
     setInfo(null)
     setPicker(null)
@@ -459,6 +511,7 @@ export default function App() {
     cancel()
     setBusy(true)
     setError('')
+    const sample = !file
     let doc: ImportedDocument | undefined
     try {
       if (!file) {
@@ -467,6 +520,7 @@ export default function App() {
         file = new File([await response.blob()], 'last-light.zip', { type: 'application/zip' })
       }
       doc = await importFile(file)
+      if (sample) markSample(doc)
       try {
         showDocument(doc)
       } catch (error) {
@@ -478,6 +532,7 @@ export default function App() {
         doc = await importFile(file, 3072)
         showDocument(doc)
       }
+      count(sample ? 'sample' : 'import')
     } catch (e) {
       if (doc) dispose(doc)
       setError(
@@ -602,11 +657,15 @@ export default function App() {
                 type="button"
                 className="fit spatial-entry"
                 aria-label="Spatial edit"
-                title={!ready ? 'Spatial edit requires an API key' : analyzed(sessionDoc)
-                  ? 'Open the saved 3D scene' : 'Build a 3D scene'}
-                disabled={!ready || running || busy || !!mark || !!info?.moving || !!pendingResult.current}
+                title={prepared(sessionDoc) ? 'Explore the prepared 3D sample for free' : analyzed(sessionDoc)
+                  ? 'Open the saved 3D scene' : 'Build a 3D scene with Google AI'}
+                disabled={running || busy || !!mark || !!info?.moving || !!pendingResult.current}
                 onClick={async () => {
                   if (!controller.current || active.current) return
+                  if (!prepared(sessionDoc) && !analyzed(sessionDoc)) {
+                    if (!ready) return openSettings()
+                    if (!await approve('Build a 3D scene?', 'This sends a preview to Gemini 4 Neon for layout and Nano Banana 3 for a depth map. The 1K map costs about $0.034. Reopening this scene is free.')) return
+                  }
                   cancel()
                   setPicker(null)
                   setBusy(true)
@@ -614,6 +673,7 @@ export default function App() {
                   try {
                     const { SpatialEditor } = await import('./ui/SpatialEditor.tsx')
                     setSpatialEditor(() => SpatialEditor)
+                    count('spatial')
                   } catch {
                     setError('Couldn’t load Spatial edit. Check the connection and try again.')
                   } finally {
@@ -650,10 +710,21 @@ export default function App() {
               Try sample
             </button>
           )}
+          <button type="button" className="icon key-button" onClick={openSettings} aria-pressed={ready}
+            aria-label={ready ? 'Google AI connected' : 'Connect Google AI'} disabled={running || busy}
+            title={ready ? 'Google AI connected · Manage key' : 'Connect Google AI'}>
+            <KeyRound size={18} />
+          </button>
           <Help />
         </div>
       </header>
 
+      {settings && <AISettings ready={ready} close={() => setSettings(false)} change={value => {
+        retry.current = null
+        setReady(value)
+        setError('')
+      }} />}
+      {charge && <ConfirmAI {...charge} />}
       {session && (
         <div
           hidden={blank}
@@ -699,7 +770,7 @@ export default function App() {
                 <button onClick={() => void saveResult()}>Save ZIP</button>
               </>
             )}
-            {retry.current && <button onClick={() => retry.current?.()}>Retry</button>}
+            {retry.current && <button onClick={() => retry.current?.()}>Retry with AI</button>}
             <button
               className="icon"
               aria-label="Dismiss error"
@@ -739,6 +810,17 @@ export default function App() {
         {info && sessionDoc && !mark && !stage && (
           <div className="hint" aria-live="polite">
             <Hint info={info} editor={controller.current} />
+            {lighting?.doc === sessionDoc && !running && !info.moving && !info.expanded && !info.selection && (
+              <button className="relight-action" title="One paid 1K lighting pass" onClick={async () => {
+                if (!ready) return openSettings()
+                if (!await approve('Relight this scene?', 'One 1K output costs about $0.034. The current picture and a placement guide go to Google.')) return
+                void run(async (signal, status) => {
+                  status('Matching light and shadows…')
+                  const doc = await measure('relight', signal, () => relight(sessionDoc, lighting.placements, signal))
+                  return { doc, label: 'Lighting updated' }
+                }, sessionDoc, { layers: [...lighting.placements.keys()], placement: true })
+              }}>AI relight</button>
+            )}
           </div>
         )}
         <Prompt
@@ -795,8 +877,13 @@ export default function App() {
       {SpatialEditor && sessionDoc && controller.current && (
         <SpatialEditor doc={sessionDoc} source={controller.current.composite}
           close={() => setSpatialEditor(undefined)}
+          confirmRender={async () => {
+            if (!ready) { openSettings(); return false }
+            return approve('Render the photo?', 'Google will use your picture and placement guides. One 1K or 2K output costs about $0.034 to $0.05.')
+          }}
           apply={async (work, description) => {
-            const ok = await run(work, sessionDoc, {spatial:true, prompt:description})
+            const ok = await run((signal, status) => measure('render', signal, () => work(signal, status)),
+              sessionDoc, {spatial:true, prompt:description})
             if (ok) {
               setSpatialEditor(undefined)
               controller.current?.collapse()

@@ -27,11 +27,35 @@ update.beginPath()
 update.arc(120, 120, 120, 0, Math.PI * 2)
 update.fill()
 const edited = await photo(update.canvas)
+const byok = new URLSearchParams(location.search).has('byok')
+const drop = document.createElement('button')
+drop.textContent = 'Simulate file drop'
+drop.style.cssText = 'position:fixed;left:8px;bottom:2px;z-index:10;font:12px monospace'
+drop.onclick = () => {
+  const dt = new DataTransfer()
+  dt.items.add(new File([bytes(full.data)], 'test-photo.png', {type:'image/png'}))
+  for (const type of ['dragenter', 'dragover', 'drop']) {
+    document.querySelector('main')!.dispatchEvent(new DragEvent(type, {bubbles:true,cancelable:true,dataTransfer:dt}))
+  }
+}
+document.body.appendChild(drop)
 let calls = 0
 let failOnce = new URLSearchParams(location.search).has('hold')
 window.fetch = async (url, init) => {
+  if (byok && typeof url === 'string' && url.startsWith('https://generativelanguage.googleapis.com/v1beta/models/')) {
+    if (new Headers(init?.headers).get('x-goog-api-key') !== 'simulated-key-for-ui-checks')
+      return Response.json({error:{message:'API_KEY_INVALID'}}, {status:400})
+    if (init?.method === 'GET') return Response.json({name:'models/' + url.split('/').at(-1)})
+    const request = JSON.parse(String(init?.body))
+    const plan = url.includes('gemini-4-neon')
+    const layers = request.contents[0].parts.some((p: {text?:string}) => p.text?.includes('Decompose the first image'))
+    const parts = plan ? [{text:'{"action":"image"}'}] :
+      layers ? [{inlineData:plate},{inlineData:part},{text:'["Ground","Disc"]'}] : [{inlineData:full}]
+    document.querySelector('aside')!.textContent = 'TEST ONLY · simulated Google responses · ' + ++calls + ' calls'
+    return Response.json({candidates:[{finishReason:'STOP', content:{parts}}]})
+  }
   if (url !== '/api/canvas') throw new Error('Unexpected request in UI test')
-  if (new Headers(init?.headers).get('X-Canvas-Status')) return Response.json({ configured: true })
+  if (new Headers(init?.headers).get('X-Canvas-Status')) return Response.json({ configured: !byok })
   const request: RequestData = JSON.parse(String(init?.body))
   document.querySelector('aside')!.textContent = 'TEST ONLY · simulated responses · ' + ++calls + ' calls'
   if (request.task === 'scene') {

@@ -5,3 +5,10 @@ dist/
 .env*
 *.local
 offline/
+/.openai/
+/.wrangler/
+/.sites/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.log

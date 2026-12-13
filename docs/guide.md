@@ -9,6 +9,7 @@ Choose **Try sample** to open *Last Light*. Its nine layers are ready to edit wi
 1. Select the red sail and drag it to the right, in front of the distant trees.
 2. Click **8 / 9** above the prompt and choose **Send backward**. The trees now cover part of the sail.
 3. Click **Expand 9 layers** and drag the sail’s diagonal grip down and left to bring it forward again. Collapse the stack to see the result.
+4. Choose **Spatial edit**. Move the boat, orbit around the scene or adjust **Reframe**. This 3D layout was prepared by hand for the built-in project. Rendering a new photograph is a separate paid action. Opening an exported ZIP starts a fresh document without the prepared layout.
 
 ![Last Light expanded into separate layers for the sky, sun, birds, mountains, lake, trees and sailboat](last-light.jpg)
 
@@ -20,22 +21,23 @@ Follow [Use your own Gemini API key](../README.md#use-your-own-gemini-api-key) f
 
 | What you see | What to check |
 | --- | --- |
-| The send arrow says **Local mode** on hover | In the cloned folder, look for `image-canvas/.env.local` beside `package.json`. Check that the filename starts with a dot and has no `.txt` extension. On macOS, press **⌘ + Shift + .** in Finder to see hidden files. |
-| You saved the key but still see **Local mode** | Use the exact name `GEMINI_API_KEY`. Stop the terminal process with **Ctrl+C**, then run `npm run dev` from the same folder and reopen the printed URL. |
-| AI controls stay disabled in a downloaded copy | Use the local server at `localhost` or `127.0.0.1`. Opening an HTML file directly or serving the static build gives you local editing only. |
-| The arrow says **Generate** or **Apply**, but the request fails | The server found a value. Check the key’s project, [billing](https://aistudio.google.com/docs/billing#setup-billing), quota and access to [Nano Banana 3](https://aistudio.google.com/docs/models/gemini-nano-banana-3) and [Gemini 4 Neon](https://aistudio.google.com/docs/models/gemini-4-neon). The status check itself never calls a model. |
+| The editor asks to connect | Open the key icon. Use a [Gemini API key](https://aistudio.google.com/docs/api-key) restricted to the Gemini API. Vertex AI service accounts, OAuth tokens and application default credentials use different authentication. |
+| A key disappeared | Each page starts disconnected. Save your document before reloading. Use **Disconnect** then **Connect** to change projects. |
+| Connection is unavailable | Open the static build over HTTPS or run `npm run dev` on localhost. A portable file supports offline edits only. Check that the browser allows connections to `generativelanguage.googleapis.com`. |
+| Validation or generation fails | Check the key’s restrictions, [billing](https://aistudio.google.com/docs/billing#setup-billing), quota and access to [Nano Banana 3](https://aistudio.google.com/docs/models/gemini-nano-banana-3) and [Gemini 4 Neon](https://aistudio.google.com/docs/models/gemini-4-neon). Successful model lookups cannot guarantee a particular generation will run. |
+| You want to use a private local server | Follow the [loopback instructions](deployment.md#local-development-and-self-hosting). Only the explicit `npm run dev:local` mode uses `GEMINI_API_KEY`. |
 
-Use an [authorization key](https://aistudio.google.com/docs/api-key) restricted to the Gemini API. Keep it in `.env.local` or the server environment. Never prefix it with `VITE_`, paste it into the editor or include it in screenshots or issue reports. Keep the local server private. It has no user accounts or per-user budgets.
+Never paste a key into a prompt, commit it, prefix it with `VITE_` or share it in screenshots or issue reports. Avoid exporting network traces. If a key is exposed, revoke it in Google AI Studio.
 
 ### What gets sent
 
-Opening a file and previewing a drag or resize happen in your browser. With AI enabled, these actions can use your [paid project](https://aistudio.google.com/docs/pricing#gemini-nano-banana-3).
+Opening a file, moving a layer, collapsing a stack and matching light locally all happen in your browser. With AI enabled, these actions can use your [paid project](https://aistudio.google.com/docs/pricing#gemini-nano-banana-3).
 
 | Action | Request |
 | --- | --- |
 | Submit a prompt | Depending on the edit, the app can send the composition, selected artwork, layer names and positions, recent prompts, masks and references. References stay attached until you remove them or close the document. Each generated layer can be billed separately. |
-| Deselect a moved or resized raster layer, or collapse a reordered stack | One 1K lighting request includes the full composition, a guide showing what moved, and the previous and new positions, sizes and stacking order. Shadows and reflections can change on other visible raster layers. The original textures and transparency stay intact. |
-| Enter **Spatial edit** | Two parallel requests analyze the same preview for scene layout and depth. The unchanged scene is cached for the session. Moving objects and exploring the 3D view stay local until you render. |
+| Choose **AI relight** after deselecting a moved layer or collapsing a reordered stack | One 1K lighting request includes the full composition, a guide showing what moved, and the previous and new positions, sizes and stacking order. Shadows and reflections can change on other visible raster layers. The original textures and transparency stay intact. |
+| Confirm **Build a 3D scene** for a new image | Two parallel requests analyze the same preview for scene layout and depth. The unchanged scene is cached for the session. Moving objects and exploring the 3D view stay local until you render. |
 | Choose **Done & render** | A move or camera change triggers planning followed by an image render. Removing a subject with the camera fixed skips planning. |
 | Upscale a download | A flattened picture goes to the image model. Small sources can require an intermediate 2K step for an 8K download. |
 
@@ -47,14 +49,14 @@ Opening a file and previewing a drag or resize happen in your browser. With AI e
 - **Separate** — Open a photo and type `separate into layers`. To extract one subject, use **+ → Point to isolate**, tap the subject and click the send arrow. Select a layer to split it further.
 - **Direct an edit** — Select a layer and ask for a change such as `Make the sail cobalt blue`. Clear its name in the prompt bar to work on the entire picture. To add a movable object, ask for it “on its own layer”.
 - **Paint a region** — Use the brush in the top-right controls, paint over the area and describe the edit. The editor preserves pixels outside the mark. Press Escape to leave the brush.
-- **Edit locally** — With a selected layer, `move right 40px`, `resize 340x210` and `bring to front` work without a key. With a key, they use the same automatic lighting pass as a drag. Use **+** to add a shadow or change live SVG text, font and color. Try the [sample poster](../tests/fixtures/poster.svg).
+- **Edit locally** — With a selected layer, `move right 40px`, `resize 340x210` and `bring to front` work without a key. The automatic lighting pass is local even when connected. Use **+** to add a shadow or change live SVG text, font and color. Try the [sample poster](../tests/fixtures/poster.svg).
 - **Save** — Use the download icon for a composite PNG, the selected layer at native resolution, an SVG with live text and embedded raster artwork, or a ZIP that retains the layer stack. Upscaling a download leaves the document unchanged.
 
 A photo stays on one layer by default when you paint, insert, remove or extend it. A reframe or a variation with a new aspect ratio creates a single image. Undo restores the previous layers. **Start fresh** asks for confirmation before discarding work.
 
 ## Spatial edit
 
-Open an opaque image and choose **Spatial edit**. Neon estimates the camera, poses and physical relationships while Nano Banana 3 generates a depth map. The browser fits the clay shapes to the view and checks the depth and contact points. For an unchanged original JPEG or TIFF, a local lens estimate can help set perspective. Only the rendered preview goes to analysis. The scene is an estimate from one picture. Hidden surfaces and distances can differ from the original.
+Open an opaque image and choose **Spatial edit**. For a new scene, connect and approve the analysis. Neon estimates the camera, poses and physical relationships while Nano Banana 3 generates a depth map. The browser fits the clay shapes to the view and checks the depth and contact points. For an unchanged original JPEG or TIFF, a local lens estimate can help set perspective. Only the rendered preview goes to analysis. The scene is an estimate from one picture. Hidden surfaces and distances can differ from the original.
 
 1. **Explore** — Drag empty space to orbit, Shift + drag to pan, and scroll or pinch to zoom. The preview shows the photo camera. Exploring leaves that camera fixed.
 2. **Move a subject** — Drag it across its horizontal plane or select it from the object list. Use ← and → to move sideways and ↑ and ↓ for depth. Hold Shift for larger steps. At release, a subject can settle onto a nearby compatible surface. Hold Option or Alt at release or during an arrow step to keep its height. Select walls, floors and ceilings from the list before dragging. Backspace or Delete removes the subject. Undo restores it.
@@ -150,10 +152,10 @@ The manifest declares the document size in pixels. Layers are listed **back to f
 | --- | --- |
 | `npm test` | Run the Node tests. |
 | `npm run build` | Type-check and create the production build. |
-| `npm run preview` | Serve the build locally with the optional API. |
+| `npm run preview` | Serve the production build locally with browser-based Google access. |
 | `npm run portable` | Create the offline editor in `offline/`. Open `offline/index.html` in a browser. |
 
-See the [technical notes](../CAPABILITIES.md) for request formats, limits, and live and simulated checks.
+See [deployment and privacy](deployment.md) for hosting and the [technical notes](../CAPABILITIES.md) for request formats, limits, and live and simulated checks.
 
 ## Code map
 
@@ -164,6 +166,6 @@ See the [technical notes](../CAPABILITIES.md) for request formats, limits, and l
 - `src/canvas/renderer.ts` animates the planes and repaints the affected region during a drag. `selection.ts` handles picking and prospective order. `interactions.ts` routes input and keeps up to 100 edits in memory using shared source images.
 - `src/App.tsx` and `src/ui/` provide the drop target, prompt and controls. The app respects reduced-motion preferences.
 
-- `src/ai/` handles structured intent, scene context, masks, request preparation and validation of returned artwork. `server/gemini.ts` builds requests for the supported models and filters responses.
+- `src/ai/` handles structured intent, scene context, masks, request preparation and validation of returned artwork. `server/google.ts` builds and filters requests for the supported models. `src/ai/connection.ts` calls Google in the browser. `server/gemini.ts` is the optional development transport.
 - [Spatial reconstruction](spatial-reconstruction.md) in `src/spatial/` validates observations, fits editable meshes, saves the framing camera and prepares full-scene references or masked edits.
 - `src/document/svg.ts`, `shadow.ts` and `export.ts` implement local graphics, anchored shadow rendering and serialization.

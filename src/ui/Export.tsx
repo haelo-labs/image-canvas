@@ -1,6 +1,7 @@
 import { Download, FileArchive, FileImage, FileCode, Layers2 } from 'lucide-react'
 import type { ImageDocument, Layer } from '../document/model.ts'
 import type { OriginalPhoto } from '../document/photo.ts'
+import { count } from '../metrics.ts'
 import { download } from '../document/export.ts'
 import { Menu } from './Menu.tsx'
 
@@ -31,7 +32,7 @@ export function Export({
       </button>
       {original && (
         <>
-          <button onClick={() => download(original.file, original.file.name)}>
+          <button onClick={() => { download(original.file, original.file.name); count('export') }}>
             <Download />
             Original <small>{original.width} × {original.height}</small>
           </button>
@@ -51,10 +52,10 @@ export function Export({
         Editable SVG
       </button>
       <hr />
-      <p>Upscale</p>
+      <p>AI upscale · {ready ? 'Billed by Google' : 'Connect Google AI'}</p>
       <div className="upscale-options">
         {['2K', '4K', '8K'].map((size) => (
-          <button key={size} disabled={busy || !ready} onClick={() => run(size)}>
+          <button key={size} disabled={busy} onClick={() => run(size)}>
             {size}
           </button>
         ))}

@@ -9,7 +9,8 @@ import { MAX_LAYERS, MAX_TOTAL_PIXELS } from '../document/manifest.ts'
 import type { ImageDocument, Rect, Size } from '../document/model.ts'
 import { bytes, decode, draw } from '../document/raster.ts'
 import { reframePrompt, spatialPrompt, planningPrompt, parseDirections, type Directions } from './instructions.ts'
-import { cache } from './cache.ts'
+import { cache, prepared } from './cache.ts'
+import { count, measure } from '../metrics.ts'
 import { originalOptics } from '../document/optics.ts'
 import { refineLayout } from './reconstruction.ts'
 export { analyzed } from './cache.ts'
@@ -53,6 +54,12 @@ export async function analyze(doc: ImageDocument, image: HTMLCanvasElement, sign
   signal.throwIfAborted()
   const previous = cache.get(doc)
   if (previous) return previous
+  if (prepared(doc)) {
+    const { lastLight } = await import('./sample.ts')
+    const scene = lastLight(doc, signal)
+    cache.set(doc, scene)
+    return scene
+  }
   maskSize(doc)
   // A masked render requires opaque input. Check before sending any image.
   const check = image.getContext('2d')!
@@ -66,14 +73,17 @@ export async function analyze(doc: ImageDocument, image: HTMLCanvasElement, sign
   }
   const input = await photo(image, 2048, true)
   signal.throwIfAborted()
-  const { text, assets } = await generate({ task: 'scene', prompt: reconstructPrompt, images: [input] }, signal)
-  signal.throwIfAborted()
-  const layout = reconstruct(text, doc, originalOptics(doc))
-  const pixels = assets[0] ? await decodeMap(assets[0], signal) : undefined
-  const model = refineLayout(layout, pixels, signal, doc)
-  signal.throwIfAborted()
-  cache.set(doc, model)
-  return model
+  count('sceneRequested')
+  return measure('scene', signal, async () => {
+    const { text, assets } = await generate({ task: 'scene', prompt: reconstructPrompt, images: [input] }, signal)
+    signal.throwIfAborted()
+    const layout = reconstruct(text, doc, originalOptics(doc))
+    const pixels = assets[0] ? await decodeMap(assets[0], signal) : undefined
+    const model = refineLayout(layout, pixels, signal, doc)
+    signal.throwIfAborted()
+    cache.set(doc, model)
+    return model
+  })
 }
 
 type Moves = ReturnType<typeof changes>

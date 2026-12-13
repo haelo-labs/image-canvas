@@ -1,23 +1,24 @@
 import { asURL, bytes, decode, dimensions, draw, png } from '../document/raster.ts'
 import type { Asset, Photo, RequestData } from './protocol.ts'
 
-const endpoint = '/api/canvas'
-export const missingKey =
-  'AI is off. Add your API key to .env.local and restart the local server. Local editing still works.'
+import { connection } from './connection.ts'
+export { missingKey } from './connection.ts'
 
+const endpoint = '/api/canvas'
+let local = false
+export function localServer() { return local }
 export async function configured() {
-  if (location.protocol === 'file:' || !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname))
-    return false
+  if (!import.meta.env?.DEV || !['localhost', '127.0.0.1', '[::1]'].includes(location.hostname))
+    return connection.connected()
   try {
     const res = await fetch(endpoint, {
-      method: 'POST',
+      method: 'POST', cache: 'no-store', redirect: 'error',
       headers: { 'Content-Type': 'application/json', 'X-Canvas-Status': '1' },
       body: '{}',
     })
-    return res.ok && (await res.json()).configured === true
-  } catch {
-    return false
-  }
+    local = res.ok && (await res.json()).configured === true
+  } catch { local = false }
+  return local || connection.connected()
 }
 
 // Compact the copies used for separation before the first billable request.
@@ -29,7 +30,7 @@ async function requestBody(data: RequestData, signal: AbortSignal) {
     signal.throwIfAborted()
     const body = JSON.stringify({ ...data, images })
     const length = new Blob([body]).size
-    if (length <= limit) return body
+    if (length <= limit) return { ...data, images }
     if ((data.task !== 'layers' && data.task !== 'plan') || attempt === 3) break
     const scale = 0.85 * Math.sqrt(limit / length)
     const smaller: Photo[] = []
@@ -49,12 +50,12 @@ async function requestBody(data: RequestData, signal: AbortSignal) {
 }
 
 async function post(data: RequestData, signal: AbortSignal) {
-  const body = await requestBody(data, signal)
+  const body = JSON.stringify(data)
   signal.throwIfAborted()
   const res = await fetch(endpoint, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body,
+    body, cache: 'no-store', redirect: 'error',
     signal,
   })
   if (!res.ok) {
@@ -65,7 +66,9 @@ async function post(data: RequestData, signal: AbortSignal) {
 }
 
 export async function generate(data: RequestData, signal: AbortSignal): Promise<{ text: string; assets: (Asset | Blob)[] }> {
-  const response = await post(data, signal)
+  const prepared = await requestBody(data, signal)
+  if (!local) return connection.run(prepared, signal)
+  const response = await post(prepared, signal)
   if (data.task === 'layers' && response.headers.get('content-type')?.startsWith('multipart/form-data')) {
     const parts = await response.formData()
     const assets = parts.getAll('layer')
@@ -109,7 +112,17 @@ export async function upscale(
   status(step ? 'Upscaling to 2K first…' : 'Upscaling to ' + size + '…')
   let image = await photo(canvas, 8192)
   async function send(size: '2K' | '4K' | '8K') {
-    const response = await post({ task: 'upscale', prompt: '', images: [image], size }, signal)
+    const input = await requestBody({ task: 'upscale', prompt: '', images: [image], size }, signal)
+    if (!local) {
+      const { assets: [asset] } = await connection.run(input, signal)
+      const file = bytes(asset.data)
+      if (file.length < 33 || (asset.mimeType === 'image/png'
+        ? file[0] !== 137 || String.fromCharCode(...file.subarray(-8, -4)) !== 'IEND'
+        : file[0] !== 255 || file[1] !== 216 || file.at(-2) !== 255 || file.at(-1) !== 217))
+        throw new Error('Incomplete upscaled image.')
+      return new Blob([file], { type: asset.mimeType })
+    }
+    const response = await post(input, signal)
     if (!['image/png', 'image/jpeg'].includes(response.headers.get('Content-Type') ?? ''))
       throw new Error('Expected an upscaled image.')
     return response.blob()
