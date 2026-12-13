@@ -8,7 +8,7 @@ Choose **Try sample** to open *Last Light*. Its nine layers are ready to edit wi
 
 1. Select the red sail and drag it to the right, in front of the distant trees.
 2. Click **8 / 9** above the prompt and choose **Send backward**. The trees now cover part of the sail.
-3. Click **Expand 9 layers** and drag the sail’s diagonal grip down and left to bring it forward again. Collapse the stack to see the result.
+3. Click **Expand 9 layers** and drag the sail’s diagonal grip down and left to bring it forward again. Collapse the stack to see the result. Choose **Stay offline** or **Cancel** to keep the new layout without relighting.
 4. Choose **Spatial edit**. Move the boat, orbit around the scene or adjust **Reframe**. This 3D layout was prepared by hand for the built-in project. Rendering a new photograph is a separate paid action. Opening an exported ZIP starts a fresh document without the prepared layout.
 
 ![Last Light expanded into separate layers for the sky, sun, birds, mountains, lake, trees and sailboat](last-light.jpg)
@@ -17,7 +17,7 @@ Hold the eye button above the prompt to compare with the original. Export a **la
 
 ## API key troubleshooting
 
-Follow [Use your own Gemini API key](../README.md#use-your-own-gemini-api-key) first. You can check the setup without generating an image.
+Follow [Use your own Gemini API key](../README.md#use-your-own-gemini-api-key) first. If an AI action opens the key dialog, choose **Connect**, then **Done** to see the estimated cost for that action. **Continue with AI** approves it. Closing either dialog cancels the request.
 
 | What you see | What to check |
 | --- | --- |
@@ -31,12 +31,12 @@ Never paste a key into a prompt, commit it, prefix it with `VITE_` or share it i
 
 ### What gets sent
 
-Opening a file, moving a layer, collapsing a stack and matching light locally all happen in your browser. With AI enabled, these actions can use your [paid project](https://aistudio.google.com/docs/pricing#gemini-nano-banana-3).
+Opening a file, moving layers and collapsing a stack happen in your browser. The following actions can use your [paid project](https://aistudio.google.com/docs/pricing#gemini-nano-banana-3).
 
 | Action | Request |
 | --- | --- |
 | Submit a prompt | Depending on the edit, the app can send the composition, a close-up of the area to change, selected artwork, layer names and positions, recent prompts, masks and references. References stay attached until you remove them or close the document. Each generated layer can be billed separately. |
-| Choose **AI relight** after deselecting a moved layer or collapsing a reordered stack | One 1K lighting request includes the full composition, a guide showing what moved, and the previous and new positions, sizes and stacking order. Shadows and reflections can change on other visible raster layers. The original textures and transparency stay intact. |
+| Approve **Relight and recompose?** after deselecting a changed layer or collapsing the stack | One 1K lighting request includes the full composition, a guide showing what moved, and the previous and new positions, sizes and stacking order. Shadows and reflections can change on other visible raster layers. The original textures and transparency stay intact. |
 | Confirm **Build a 3D scene** for a new image | Two parallel requests analyze the same preview for scene layout and depth. The unchanged scene is cached for the session. Moving objects and exploring the 3D view stay local until you render. |
 | Choose **Done & render** | A move or camera change sends the photo and two views showing the original and requested layouts for planning. Rendering uses the photo and a placement guide. It can also include a mask, a partial projection into the new view and close-ups of faces or lettering, even with both checks off. Removing a subject with the camera fixed skips planning. |
 | Upscale a download | A flattened picture goes to the image model. Small sources can require an intermediate 2K step for an 8K download. |
@@ -56,7 +56,7 @@ Each spatial confirmation has its own optional check, off by default. Enabling o
 - **Retouch a detail** — Try `Remove the jacket draped over the traveler’s arm`. When the planner can locate a single change, the editor blends the patch into the current artwork and keeps pixels outside the patch. The estimated area can be too wide or miss part of the subject. Use the brush when the boundary matters.
 - **Change the light** — Try `Change only the lighting to sunset`. The editor can apply the new light to existing texture where details still line up. Separate lighting from changes to clothing, materials or text to help preserve earlier edits. Zoom in to check faces and lettering.
 - **Paint a region** — Choose the brush above the prompt, paint over the area and describe the edit. The editor preserves pixels outside the mark. Press Escape to leave the brush.
-- **Edit locally** — With a selected layer, `move right 40px`, `resize 340x210` and `bring to front` work without a key. The automatic lighting pass is local even when connected. Use **+** to add a shadow or change live SVG text, font and color. Try the [sample poster](../tests/fixtures/poster.svg).
+- **Edit locally** — With a selected layer, `move right 40px`, `resize 340x210` and `bring to front` work without a key. Deselecting a changed layer offers an optional paid AI relight. Declining keeps the new placement. Use **+** to add a shadow or change live SVG text, font and color. Try the [sample poster](../tests/fixtures/poster.svg).
 - **Save** — Use the download icon for a composite PNG, the selected layer at native resolution, an SVG with live text and embedded raster artwork, or a ZIP that retains the layer stack. Upscaling a download leaves the document unchanged.
 
 A photo stays on one layer by default when you paint, insert, remove or extend it. A reframe or a variation with a new aspect ratio creates a single image. Undo restores the previous layers. **Start fresh** asks for confirmation before discarding work.
@@ -171,7 +171,7 @@ See [deployment and privacy](deployment.md) for hosting and the [technical notes
 ## Code map
 
 - `src/document/model.ts` defines the document and the immutable `setLayerPosition(doc, id, { x, y, width, height, z })` operation. X and Y are whole document pixels at the placed bitmap’s top-left corner. Width and height are its placed dimensions, including transparent padding. Z is the zero-based index in the full back-to-front layer array, including hidden layers. Omit a field to preserve its value. The on-screen counter numbers visible planes starting at 1.
-- The controller returned by `bindCanvas` supports `editor.position('boat', { x: 900, y: 570, z: 5 })`. It applies a single undoable edit to the active document, updates the composite, masks and spatial planes, and returns whether anything changed. Stacking order controls overlap. Placement and the resulting lighting correction share one undo step.
+- The controller returned by `bindCanvas` supports `editor.position('boat', { x: 900, y: 570, z: 5 })`. It applies a single undoable edit to the active document, updates the composite, masks and spatial planes, and returns whether anything changed. Stacking order controls overlap. The placement and any approved AI lighting correction share one undo step.
 - `src/document/manifest.ts` and `import.ts` validate and decode input. `composite.ts` draws a full-resolution flat image and derives cropped textures with alpha masks.
 - `src/canvas/camera.ts` projects parallel planes into the viewport. The same transform drives CSS rendering, inverse hit testing and depth dragging.
 - `src/canvas/renderer.ts` animates the planes and repaints the affected region during a drag. `selection.ts` handles picking and prospective order. `interactions.ts` routes input and keeps up to 100 edits in memory using shared source images.

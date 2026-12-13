@@ -1,7 +1,7 @@
 import { artwork } from './lighting.ts'
 import type { ImageDocument, Layer } from './model.ts'
 
-// Manual and locally estimated lights share the same document coordinates.
+// The automatic flag preserves how older ZIPs display saved shadows.
 export type Shadow = { lightX: number; lightY: number; strength: number; automatic?: boolean }
 
 export function projection(layer: Layer, doc: ImageDocument) {

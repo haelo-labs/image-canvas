@@ -33,6 +33,7 @@ export function Help() {
             <div><dt>Remove</dt><dd>Backspace or Delete</dd></div>
             <div><dt>Deselect</dt><dd>Esc or click empty space</dd></div>
           </dl>
+          <p>After a move, resize or reorder, deselect to review the AI relight cost. Cancel to keep your layout as is.</p>
         </details>
         <details>
           <summary>Brush and AI edits</summary>
@@ -41,7 +42,7 @@ export function Help() {
         </details>
         <details>
           <summary>Spatial edit</summary>
-          <p>Try the sample in 3D for free. Other photos need paid scene analysis.</p>
+          <p>The sample includes a ready-made 3D scene. Other photos need paid scene analysis.</p>
           <p>Drag an object to move it or drag empty space to orbit. Choose <strong>Reframe</strong> to change the camera, then <strong>Set frame</strong>. Google charges for rendering.</p>
         </details>
         <Privacy />

@@ -1,4 +1,3 @@
-import { meaningful } from '../src/document/lighting.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { apiFailure, layerResponse, localOrigin, modelFor, normalize, payload, readReply, rejectedInput } from '../server/gemini.ts'
@@ -7,7 +6,7 @@ import { needsStep } from '../src/ai/client.ts'
 import { binary, maskSize } from '../src/ai/masks.ts'
 import { context, localCommand, outputSize, simpleSeparation } from '../src/ai/intent.ts'
 import { discard, makeEdit, spliceLayers } from '../src/ai/edit.ts'
-import { setLayerPosition, type ImageDocument } from '../src/document/model.ts'
+import type { ImageDocument } from '../src/document/model.ts'
 import { dimensions } from '../src/document/raster.ts'
 import { parseManifest } from '../src/document/manifest.ts'
 import { projection } from '../src/document/shadow.ts'
@@ -248,10 +247,7 @@ test('exact local geometry works without credentials and semantic requests fail 
   await assert.rejects(makeEdit(job), /API key/)
 })
 
-test('refinement threshold ignores tiny movements, but includes order and scale', () => {
-  assert(!meaningful(doc, setLayerPosition(doc, 'b', { x: 21 }), 'b'))
-  assert(meaningful(doc, setLayerPosition(doc, 'b', { width: 100 }), 'b'))
-  assert(meaningful(doc, setLayerPosition(doc, 'b', { z: 0 }), 'b'))
+test('manual shadows follow the position of the light', () => {
   const l = { ...doc.layers[1], shadow: { lightX: 0.5, lightY: 0.1, strength: 0.3 } }
   assert(projection(l, doc)!.x < 0 && projection({ ...l, x: 470 }, doc)!.x > 0)
 })

@@ -47,7 +47,7 @@ const middle = (a: Point, b: Point) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2
 const samePlacement = (a: Layer, b: Layer) => a.id === b.id && a.image === b.image &&
   a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
 
-export type SettlePlacement = (current: ImageDocument, changes: Map<string, ImageDocument>, bounds: Renderer['bounds']) => void
+export type SettlePlacement = (current: ImageDocument, changes: Map<string, ImageDocument>) => void
 
 export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: ImageDocument,
   onChange: (doc: ImageDocument, previous: ImageDocument, moved?: string) => void, onInfo: (info: ViewInfo) => void,
@@ -118,7 +118,7 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
     if (lastInfo !== key) { onInfo(info); lastInfo = key }
     const closed = wasExpanded && !info.expanded
     wasExpanded = info.expanded
-    if (placements.size && !info.expanded && !spreadGoal && !gesture && !touches.size && !brush) {
+    if (placements.size && !gesture && !touches.size) {
       const completed = new Map<string, ImageDocument>()
       for (const [id, base] of placements) {
         if (id === selected && !closed) continue
@@ -127,7 +127,7 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
         if (a && b && a.image === b.image && (!samePlacement(a, b) ||
             base.layers.indexOf(a) !== doc.layers.indexOf(b))) completed.set(id, base)
       }
-      if (completed.size) settle?.(doc, completed, scene.bounds)
+      if (completed.size) settle?.(doc, completed)
     }
     if (animating || camera.travel !== travelGoal || spreadGoal !== null) invalidate()
   }
@@ -232,7 +232,7 @@ export function bindCanvas(host: HTMLDivElement, scene: Renderer, original: Imag
     if (!moved) placements.clear()
     // Reordering one layer can change another's index before it is moved.
     // All depth changes in a batch must use the same starting order.
-    else if (settle && count > 1 && !placements.has(moved))
+    else if (settle && !placements.has(moved))
       placements.set(moved, placements.values().next().value ?? previous)
     onChange(doc, previous, moved)
     invalidate()

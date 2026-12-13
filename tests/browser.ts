@@ -1,9 +1,9 @@
 // Dev-server-only harness. The fixture transport is confined to this test page.
 import { bytes, decode, dimensions } from '../src/document/raster.ts'
 import { promptAspect } from '../src/ui/RenderStage.tsx'
-import { finishLighting, matchLighting, artwork } from '../src/document/lighting.ts'
+import { artwork, readLighting } from '../src/document/lighting.ts'
 import { makeEdit, type Job } from '../src/ai/edit.ts'
-import { relight } from '../src/ai/relight.ts'
+import { prepareRelight, relight } from '../src/ai/relight.ts'
 import { configured, generate, photo } from '../src/ai/client.ts'
 import { flatten, layerMask, surface } from '../src/document/composite.ts'
 import { archive, svgExport } from '../src/document/export.ts'
@@ -237,6 +237,29 @@ async function run() {
     flat.drawImage(fg.canvas, 0, 0)
     const source = { ...initial, layers: [{ ...initial.layers[0], image: await createImageBitmap(flat.canvas) }] }
     const calls = requests.length
+    const offers: [string, Partial<Job>][] = [
+      ['Generate an image?', {}],
+      ['Edit this image?', { doc: source }],
+      ['Reframe the photo?', { doc: source, options: { prompt: 'Reframe the photo from the left edge.', references: [] } }],
+      ['Edit the painted area?', { doc: source, options: { ...job.options, mark: { kind: 'strict', canvas: fg.canvas } } }],
+      ['layers', { doc: source, options: { prompt: 'separate into layers', references: [] } }],
+      ['layers', { doc: source, options: { ...job.options, mark: { kind: 'isolate', canvas: fg.canvas } } }],
+    ]
+    for (const [expected, changes] of offers) {
+      const declined = new Error('Declined')
+      let offer = ''
+      try {
+        await makeEdit({
+          ...job, ...changes, configured: false,
+          confirmPrompt: async (title, detail) => { if (detail.includes('$')) offer = title; throw declined },
+          confirmLayers: async (size, count) => { if (size && count > 0) offer = 'layers'; throw declined },
+        })
+      } catch (error) {
+        if (error !== declined) throw error
+      }
+      check(offer === expected && requests.length === calls,
+        'disconnected prompt waits for the correct price before any request — ' + (changes.options?.mark?.kind ?? expected))
+    }
     fixtures.push({ text:JSON.stringify(fixture),assets:[] })
     const scene = await analyze(source,flat.canvas,job.signal)
     const cached = await analyze(source,flat.canvas,job.signal)
@@ -541,7 +564,7 @@ async function run() {
     check(
       requests.length === beforeMove + 1 && position.moved === split.doc.layers[1].id &&
         position.doc.layers[1].x === 210,
-      'planned moves return the moved layer for automatic lighting',
+      'planned moves identify the layer for a relight offer',
     )
     const moved = setLayerPosition(split.doc, split.doc.layers[1].id, { x: 210 })
     check(
@@ -570,30 +593,23 @@ async function run() {
     const originalLayer = split.doc.layers[1]
     const litScene = { ...split.doc, layers: [backdrop, originalLayer] }
     const relocated = setLayerPosition(litScene, originalLayer.id, { x: 300, width: 130, height: 190 })
-    const matched = matchLighting(litScene, relocated, originalLayer.id, layer => layer)
-    const updated = matched.layers[1]
-    const originalPixels = pixels(flatten({ ...relocated, layers: [relocated.layers[1]] }))
-    const adjustedPixels = pixels(flatten({ ...matched, layers: [updated] }))
-    check(
-      requests.length === beforeLocal && updated.image === originalLayer.image &&
-        updated.x === 300 && updated.width === 130 && updated.height === 190 &&
-        originalPixels.every((v, i) => i % 4 !== 3 || v === adjustedPixels[i]) &&
-        adjustedPixels.some((v, i) => i % 4 === 0 && v > originalPixels[i] + 8) &&
-        matched.layers[0] === backdrop,
-      'local light matching changes tone while preserving alpha, source, placement and background',
-    )
-    const relit = finishLighting(relocated, new Map([[originalLayer.id, litScene]]), l => l)
-    check(relit.layers[1].shadow?.automatic && relit.layers[1].light && relit.layers[1].image === originalLayer.image &&
-      !same(flatten(relit), flatten(matched)) && requests.length === beforeLocal,
-      'offline placement creates an automatic shadow and lighting adjustment with no network request')
+    const relocatedLayer = relocated.layers[1]
+    check(!!prepareRelight(relocated, new Map([[originalLayer.id, litScene]])) &&
+      requests.length === beforeLocal && !relocatedLayer.shadow && !relocatedLayer.light &&
+      artwork(relocatedLayer) === originalLayer.image && relocated.layers[0] === backdrop,
+      'preparing a relight offer after a transform leaves source colors and shadows alone and sends nothing')
+    // Old ZIPs can still contain a saved local tint and shadow.
+    const legacy = { ...relocatedLayer,
+      light: readLighting({ reference: [10, 10, 10, 10, 10, 10], current: [96, 96, 96, 96, 96, 96] }),
+      shadow: { lightX: .25, lightY: .3, strength: .2, automatic: true },
+    }
+    const relit = { ...relocated, layers: [backdrop, legacy] }
     const moving = createRenderer(document.createElement('div'), relit, prepare(relit))
     const dragged = setLayerPosition(relit, originalLayer.id, { x: 35, y: 62, width: 168 })
     check(moving.apply(dragged) && same(moving.composite, flatten(dragged)) &&
       moving.apply(relit) && same(moving.composite, flatten(relit)),
       'a local redraw of a resized, moved shadow leaves no trace at either placement')
     moving.destroy()
-    // Lighting outside the subject box, even on higher layers, affects
-    // the final shadow. Neither the foreground nor the source is repainted.
     const lightPanel = surface(90, 110)
     lightPanel.fillStyle = '#ffffff'
     lightPanel.fillRect(0, 0, 90, 110)
@@ -605,36 +621,15 @@ async function run() {
       height: 110,
       y: 0,
     }
-    const from = (x: number) => {
-      const base = { ...litScene, layers: [split.doc.layers[0], originalLayer, { ...fill, x }] }
-      const next = setLayerPosition(base, originalLayer.id, { x: 220, y: 280 })
-      return finishLighting(next, new Map([[originalLayer.id, base]]), (l) => l)
-    }
-    const leftLight = from(0),
-      rightLight = from(422)
-    check(
-      leftLight.layers[1].shadow!.lightX < 0.5 &&
-        rightLight.layers[1].shadow!.lightX > 0.5 &&
-        rightLight.layers[2].image === fill.image &&
-        rightLight.layers[1].image === originalLayer.image,
-      'scene lighting follows distant foreground light even when the surface under the subject stays the same',
-    )
     const occluded = {
       ...litScene,
       layers: [backdrop, originalLayer, { ...fill, x: 192, y: 248, width: 144, height: 175 }],
     }
-    const behind = setLayerPosition(occluded, originalLayer.id, { x: 220, y: 280 })
-    const hidden = finishLighting(behind, new Map([[originalLayer.id, occluded]]), (l) => l)
-    check(
-      !hidden.layers[1].shadow && same(flatten(hidden), flatten(behind)),
-      'a completely occluded subject adds no stray shadow',
-    )
-    const raised = setLayerPosition(hidden, originalLayer.id, { z: 2 })
-    const visible = finishLighting(raised, new Map([[originalLayer.id, hidden]]), (l) => l)
-    check(
-      visible.layers[2].shadow?.automatic && visible.layers[1] === raised.layers[1],
-      'collapsing after a reorder samples the final surfaces and preserves the other layers',
-    )
+    const hidden = setLayerPosition(occluded, originalLayer.id, { x: 220, y: 280 })
+    const visible = setLayerPosition(hidden, originalLayer.id, { z: 2 })
+    check(!prepareRelight(hidden, new Map([[originalLayer.id, occluded]])) &&
+      !!prepareRelight(visible, new Map([[originalLayer.id, hidden]])),
+      'a reorder offers a relight only when the target is visible')
     const beforeLighting = requests.length
     await relight(hidden, new Map([[originalLayer.id, occluded]]), job.signal)
     await relight(visible, new Map([[originalLayer.id, hidden]]), AbortSignal.abort()).catch(() => {})
@@ -698,11 +693,8 @@ async function run() {
     check(mask.getImageData(120, 151, 1, 1).data[3] === 0 && mask.getImageData(92, 123, 1, 1).data[3] === 255 &&
       promptAspect('Sunrise at 16:9') === 16/9 && promptAspect('Portrait') === .75,
       'render overlay matches the requested frame and respects occluding layers and transparent holes')
-    const unlit = matchLighting(matched, setLayerPosition(matched, updated.id, originalLayer), updated.id, l => l)
-    check(!unlit.layers[1].light && artwork(unlit.layers[1]) === originalLayer.image,
-      'returning to the original location restores the original colors')
     const relitZip = await importFile(new File([await archive(relit)], 'matched.zip'))
-    check(relitZip.layers[1].shadow?.automatic && same(flatten(relit), flatten(relitZip)), 'ZIP retains local lighting and shadows without applying them twice')
+    check(relitZip.layers[1].shadow?.automatic && relitZip.layers[1].light?.current && same(flatten(relit), flatten(relitZip)), 'older ZIPs retain their saved tint and shadows without applying them twice')
     dispose(relitZip)
     backdrop.image.close()
     fixtures.push({ assets: [], text: '{"action":"insert"}' }, { assets: [object], text: '' })

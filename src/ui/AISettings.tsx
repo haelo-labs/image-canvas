@@ -24,8 +24,8 @@ export function Privacy() {
   </details>
 }
 
-type Props = { ready: boolean; change: (ready: boolean) => void; close: () => void }
-export function AISettings({ ready, change, close }: Props) {
+type Props = { ready: boolean; change: (ready: boolean) => void; close: () => void; done: () => void }
+export function AISettings({ ready, change, close, done }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const field = useRef<HTMLInputElement>(null)
   const checking = useRef(false)
@@ -70,7 +70,7 @@ export function AISettings({ ready, change, close }: Props) {
         'Google lists both models for this key. It checks billing and quota when you use AI.'}</p>
       <div className="key-actions">
         {!local && <button className="fit" onClick={() => { connection.disconnect(); change(false) }}>Disconnect</button>}
-        <button className="fit primary" onClick={close}>Done</button>
+        <button className="fit primary" onClick={done}>Done</button>
       </div>
     </> : location.protocol === 'file:' || !window.isSecureContext ? (
       <p>Use HTTPS or localhost to connect. Offline editing still works.</p>

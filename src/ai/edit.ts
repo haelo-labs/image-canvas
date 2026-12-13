@@ -42,6 +42,7 @@ export interface Job {
   layer?: Layer
   options: Options
   configured: boolean
+  confirmPrompt?: (title: string, detail: string) => Promise<void>
   confirmLayers?: (size: string, count: number) => Promise<void>
   status: (s: string) => void
   preview?: (target?: string, ratio?: string) => void
@@ -110,7 +111,6 @@ export async function makeEdit(job: Job): Promise<Change> {
     const result = localCommand(options.prompt, doc, layer)
     if (result) return { doc: result, label: 'Layer updated', target: layer?.id, moved: layer?.id }
   }
-  if (!job.configured) throw new Error(missingKey)
   return measure(doc ? 'edit' : 'generate', job.signal, classify => paidEdit(job, classify))
 }
 
@@ -160,8 +160,26 @@ async function paidEdit(job: Job, classify: (name: Operation) => void): Promise<
     const directSplit = doc && !mark && simpleSeparation(prompt)
     if (directSplit && doc.layers.filter(paintable).length > 1 && !layer)
       throw new Error('Select the layer you want to separate.')
-    const base = doc && !directSplit ? flatten(doc) : undefined
     const camera = doc && !mark && cameraIntent(prompt)
+    // An explicit split or isolation already has a price check immediately
+    // before its first request. Other disconnected prompts need consent
+    // before even the planning step can send an image or spend tokens.
+    if (!job.configured) {
+      if (directSplit || mark?.kind === 'isolate') {
+        if (!job.confirmLayers) throw new Error(missingKey)
+      } else {
+        if (!job.confirmPrompt) throw new Error(missingKey)
+        const size = camera ? '2K' : outputSize(mark ? 'mask' : 'image', prompt, layer?.image ?? doc)
+        const price = { '1K': '0.034', '2K': '0.05', '4K': '0.11' }[size]
+        const title = camera ? 'Reframe the photo?' : mark ? 'Edit the painted area?' : doc ? 'Edit this image?' : 'Generate an image?'
+        const detail = camera ? 'Google will use the full picture and your camera instructions.'
+          : mark ? 'Google will use the image, painted area and your instructions.'
+            : 'Google will plan your request. The final size and cost depend on the result.'
+        await job.confirmPrompt(title, detail + ' One ' + size + ' output costs about $' + price + '.')
+        signal.throwIfAborted()
+      }
+    }
+    const base = doc && !directSplit ? flatten(doc) : undefined
     let plan: Plan
     if (mark) plan = mark.kind === 'isolate'
       ? { action: 'layers', separationOnly: prompt === defaultIsolation }
@@ -223,6 +241,7 @@ async function paidEdit(job: Job, classify: (name: Operation) => void): Promise<
       message: string,
       ratio?: RequestData['ratio'],
     ) {
+      signal.throwIfAborted()
       const source = selected && !['insert', 'extend', 'svg'].includes(action) ? selected.image : doc
       const count = action === 'layers' ? plan.names?.length ?? 6 : active.length
       const size = outputSize(task, prompt, source, count)

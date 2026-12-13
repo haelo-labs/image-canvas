@@ -5,8 +5,8 @@ import type { ImageDocument } from './document/model.ts'
 import { createRenderer, prepare } from './canvas/renderer.ts'
 import { bindCanvas, type Picker, type SettlePlacement, type ViewInfo } from './canvas/interactions.ts'
 import { DropSymbol } from './ui/DropSymbol.tsx'
-import { configured, missingKey, needsStep, upscale } from './ai/client.ts'
-import { relight } from './ai/relight.ts'
+import { configured, localServer, needsStep, upscale } from './ai/client.ts'
+import { prepareRelight } from './ai/relight.ts'
 import { discard, makeEdit, type Change, type Options } from './ai/edit.ts'
 import { remove } from './ai/intent.ts'
 import { flatten, surface } from './document/composite.ts'
@@ -18,7 +18,6 @@ import { DiscardDialog } from './ui/DiscardDialog.tsx'
 import { Help } from './ui/Help.tsx'
 import { LayerPicker } from './ui/LayerPicker.tsx'
 import { LayerOrder } from './ui/LayerOrder.tsx'
-import { finishLighting } from './document/lighting.ts'
 import { RenderStage, promptAspect, type Presentation } from './ui/RenderStage.tsx'
 import { analyzed, chooseReview, markSample, prepared, type ReviewStep } from './spatial/cache.ts'
 import { AISettings, ConfirmAI, type Charge } from './ui/AISettings.tsx'
@@ -28,6 +27,8 @@ import { count, measure } from './metrics.ts'
 import logo from './assets/mark.svg'
 import thumb from './assets/last-light.webp'
 import sampleZip from './assets/last-light.zip?url'
+
+const connected = () => localServer() || connection.connected()
 
 type EditorComponent = typeof import('./ui/SpatialEditor.tsx').SpatialEditor
 const accept = 'image/*,.heic,.heif,.avif,.jxl,.tif,.tiff,.svg,.zip'
@@ -116,24 +117,31 @@ export default function App() {
   const [ready, setReady] = useState(false)
   const [settings, setSettings] = useState(false)
   const [charge, setCharge] = useState<Charge>()
-  const [lighting, setLighting] = useState<{ doc: ImageDocument; placements: Map<string, ImageDocument> }>()
+  const [placement, setPlacement] = useState<{ doc: ImageDocument; changes: Map<string, ImageDocument> }>()
   function openSettings() {
     count('settings')
     setSettings(true)
   }
   const approval = useRef<Charge | null>(null)
+  // Keep the original operation suspended through key validation. Only Done
+  // reveals its price, and only the separate confirmation can authorize it.
   function approve(title: string, detail: string, step?: ReviewStep) {
+    if (approval.current) return Promise.resolve(false)
     return new Promise<boolean>(resolve => {
       const finish = (ok: boolean) => {
+        if (approval.current !== request) return
         approval.current = null
         setCharge(undefined)
         resolve(ok)
       }
-      approval.current = { title, detail, step, accept: (review = false) => {
+      const request: Charge = { title, detail, step, accept: (review = false) => {
+        if (!connected() || approval.current !== request) return finish(false)
         if (step && sessionDoc) chooseReview(sessionDoc, step, review)
         finish(true)
       }, decline: () => finish(false) }
-      setCharge(approval.current)
+      approval.current = request
+      setCharge(request)
+      if (!connected()) openSettings()
     })
   }
   const [progress, setProgress] = useState('')
@@ -166,6 +174,7 @@ export default function App() {
     if (saved) discard(saved.result.doc, saved.base)
   }
   function cancel() {
+    approval.current?.decline()
     setStage(undefined)
     setOriginal(false)
     clearResult()
@@ -184,13 +193,14 @@ export default function App() {
       connection.disconnect()
       setReady(false)
       setSettings(false)
-      approval.current?.decline()
+      setPlacement(undefined)
       cancel()
     }
     window.addEventListener('pagehide', hide)
     return () => {
       window.removeEventListener('pagehide', hide)
       connection.disconnect()
+      approval.current?.decline()
       active.current?.abort()
       clearResult()
     }
@@ -200,23 +210,29 @@ export default function App() {
     if (info?.expanded) count('expanded')
   }, [info?.expanded])
 
-  // Deselecting or collapsing always settles locally. AI relighting is opt-in.
-  const settlePlacement = useEffectEvent<SettlePlacement>((current, placements, bounds) => {
-    if (active.current || pendingResult.current) return
-    const ids = [...placements.keys()]
-    void run(async (signal, status) => {
-      status('Matching light and shadows across the scene…')
-      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
-      signal.throwIfAborted()
-      const local = finishLighting(current, placements, bounds)
-      const sweep = hostRef.current?.parentElement?.querySelector('.relighting .render-ink')?.getAnimations()
-        .find(animation => animation instanceof CSSAnimation && animation.animationName === 'light-pass')
-      if (sweep) await sweep.finished.catch(() => {})
-      signal.throwIfAborted()
-      setLighting({ doc: local, placements })
-      return { doc: local, label: '' }
-    }, current, { layers: ids, placement: true })
+  const settlePlacement = useEffectEvent<SettlePlacement>((doc, changes) => {
+    setPlacement({ doc, changes })
   })
+  const offerRelight = useEffectEvent(async ({ doc, changes }: NonNullable<typeof placement>) => {
+    try {
+      const render = prepareRelight(doc, changes)
+      if (!render) return
+      const ok = await approve('Relight and recompose?', 'Google uses your image and a placement guide to update lighting, shadows and reflections. One 1K output costs about $0.034. Cancel to keep your layout as is.')
+      if (!ok || session?.document !== doc) return
+      await run(async (signal, status) => {
+        status('Relighting and recomposing the scene…')
+        const result = await measure('relight', signal, () => render(signal))
+        return { doc: result, label: 'Lighting updated' }
+      }, doc, { layers: [...changes.keys()], placement: true })
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Couldn’t prepare the lighting request.')
+    }
+  })
+  useEffect(() => {
+    if (!placement || running || busy || settings || charge || pendingReset || spatial || original || error) return
+    setPlacement(undefined)
+    if (placement.doc === sessionDoc) void offerRelight(placement)
+  }, [placement, sessionDoc, running, busy, settings, charge, pendingReset, spatial, original, error])
 
   useLayoutEffect(() => {
     if (!session) return
@@ -228,7 +244,7 @@ export default function App() {
       renderer,
       session.document,
       (next) => {
-        setLighting(previous => previous?.doc === next ? previous : undefined)
+        setPlacement(undefined)
         session.edited = true
         session.document = next
         cancel()
@@ -334,7 +350,7 @@ export default function App() {
     setPicker(null)
     setBlank(false)
     setMark(undefined)
-    setLighting(undefined)
+    setPlacement(undefined)
     setSession({ document, original, assets, generated, reveal, generation: crypto.randomUUID() })
     if (original && (original.width !== document.width || original.height !== document.height))
       setDone(`Opened a ${document.width} × ${document.height} working copy. Original available in Export.`)
@@ -381,7 +397,8 @@ export default function App() {
         )
           throw new Error('The result couldn’t be applied to this version.')
         setDone(result.label)
-        setMark(undefined)
+        // Entering brush mode can itself deselect the moved layer.
+        setMark(presentation?.placement ? mark : undefined)
         result = undefined
       } else setDone('Export ready')
       clearDraft?.()
@@ -399,13 +416,9 @@ export default function App() {
         clearDraft?.()
         return true
       }
-      if (message === missingKey) {
-        openSettings()
-        return false
-      }
       if (presentation?.spatial) throw e
       setError(message)
-      if (ready && !presentation?.placement)
+      if (connected() && !presentation?.placement)
         retry.current = () => {
           void run(work, base, presentation, clearDraft)
         }
@@ -446,11 +459,15 @@ export default function App() {
       layers: layer && sessionDoc && sessionDoc.layers.length > 1 ? [layer.id] : undefined,
     }
     void run((signal, status) => makeEdit({
-      doc: sessionDoc, layer, options, configured: ready, signal, status,
+      doc: sessionDoc, layer, options, configured: connected(), signal, status,
+      confirmPrompt: async (title, detail) => {
+        if (!await approve(title, detail) && !signal.aborted) cancel()
+        signal.throwIfAborted()
+      },
       confirmLayers: async (size, plates) => {
         const price = (plates * (size === '1K' ? 0.0336 : 0.0504)).toFixed(2)
         const ok = await approve('Create separate layers?', `For example, ${plates} outputs at ${size} cost about $${price}. The actual number of layers can vary.`)
-        if (!ok) cancel()
+        if (!ok && !signal.aborted) cancel()
         signal.throwIfAborted()
       },
       preview: (id, ratio) => {
@@ -473,7 +490,6 @@ export default function App() {
   async function save(format: string) {
     if (!sessionDoc) return
     if (format === '2K' || format === '4K' || format === '8K') {
-      if (!ready) return openSettings()
       const step = format === '8K' && needsStep(sessionDoc.width, sessionDoc.height)
       const estimate = format === '2K' ? '0.05' : format === '4K' ? '0.11' : step ? '0.39' : '0.34'
       if (!await approve('Upscale to ' + format + '?', `About $${estimate} for ${step ? 'two outputs including a 2K intermediate' : 'one output'}.`)) return
@@ -503,7 +519,7 @@ export default function App() {
     setMark(undefined)
     setBlank(false)
     setWorkspace((value) => value + 1)
-    setLighting(undefined)
+    setPlacement(undefined)
     setSession(null)
     setInfo(null)
     setPicker(null)
@@ -648,7 +664,6 @@ export default function App() {
                 onClick={async () => {
                   if (!controller.current || active.current) return
                   if (!prepared(sessionDoc) && !analyzed(sessionDoc)) {
-                    if (!ready) return openSettings()
                     if (!await approve('Build a 3D scene?', 'Google analyzes a preview and estimates depth. The 1K map costs about $0.034. Reopening this scene is free.', 'layout')) return
                   }
                   cancel()
@@ -688,12 +703,15 @@ export default function App() {
         </div>
       </header>
 
-      {settings && <AISettings ready={ready} close={() => setSettings(false)} change={value => {
+      {settings && <AISettings ready={ready} done={() => setSettings(false)} close={() => {
+        approval.current?.decline()
+        setSettings(false)
+      }} change={value => {
         retry.current = null
         setReady(value)
         setError('')
       }} />}
-      {charge && <ConfirmAI {...charge} />}
+      {!settings && charge && <ConfirmAI {...charge} />}
       {session && (
         <div
           hidden={blank}
@@ -708,7 +726,7 @@ export default function App() {
           aria-label="Spatial image canvas"
         />
       )}
-      {(stage || original) && (
+      {((stage && !charge) || original) && (
         <RenderStage stage={stage} message={progress} doc={sessionDoc}
           original={original ? controller.current?.original : undefined}
           view={controller.current?.viewBox} />
@@ -795,17 +813,6 @@ export default function App() {
                 </button>
                 <div className="hint" inert={original} aria-live="polite">
                   <Hint info={info} editor={controller.current} />
-                  {lighting?.doc === sessionDoc && !running && !info.moving && !info.expanded && !info.selection && (
-                    <button className="relight-action" title="One paid 1K lighting pass" onClick={async () => {
-                      if (!ready) return openSettings()
-                      if (!await approve('Relight this scene?', 'One 1K output costs about $0.034. The current picture and a placement guide go to Google.')) return
-                      void run(async (signal, status) => {
-                        status('Matching light and shadows…')
-                        const doc = await measure('relight', signal, () => relight(sessionDoc, lighting.placements, signal))
-                        return { doc, label: 'Lighting updated' }
-                      }, sessionDoc, { layers: [...lighting.placements.keys()], placement: true })
-                    }}>AI relight</button>
-                  )}
                 </div>
               </>
             )}
@@ -891,7 +898,6 @@ export default function App() {
         <SpatialEditor doc={sessionDoc} source={controller.current.composite}
           close={() => setSpatialEditor(undefined)}
           confirmRender={async (direct) => {
-            if (!ready) { openSettings(); return false }
             if (direct) return approve('Render from the 3D view?', 'Use the camera and edits shown in your preview. Google will receive the photo, detail crops and placement guide. This skips AI planning. The image output costs about $0.034 to $0.05.', 'render')
             return approve('Render the photo?', 'Google will use your picture, detail crops and placement guides. One 1K or 2K output costs about $0.034 to $0.05.', 'render')
           }}

@@ -145,17 +145,14 @@ function distribute(doc: ImageDocument, remaining: CanvasRenderingContext2D): Im
   return { ...doc, layers }
 }
 
-export async function relight(
-  doc: ImageDocument,
-  placements: ReadonlyMap<string, ImageDocument>,
-  signal: AbortSignal,
-): Promise<ImageDocument> {
-  signal.throwIfAborted()
-  const targets = doc.layers.filter((l) => placements.has(l.id) && paintable(l) && !l.svg)
-  if (!targets.length || doc.layers.length < 2) return doc
+// A guide can be empty after reordering behind an opaque layer. Check it
+// before asking for a key or quoting a render. No artwork changes here.
+export function prepareRelight(doc: ImageDocument, placements: ReadonlyMap<string, ImageDocument>) {
+  const targets = doc.layers.filter(l => placements.has(l.id) && paintable(l))
+  if (!targets.length || !doc.layers.some(l => paintable(l) && !l.svg)) return
 
   const frame = lightingFrame(doc)
-  const { width, height, size, x, y, ratio } = frame
+  const { width, height, size, x, y } = frame
   const guide = surface(width, height)
   const visible = layerMask(
     doc,
@@ -165,10 +162,25 @@ export async function relight(
   guide.drawImage(visible, x, y)
   visible.width = 0
   const marks = guide.getImageData(0, 0, width, height)
-  if (!marks.data.some((v, i) => i % 4 === 3 && v > 0)) return doc
+  if (!marks.data.some((v, i) => i % 4 === 3 && v > 0)) return
   binary(marks.data)
   guide.putImageData(marks, 0, 0)
 
+  return (signal: AbortSignal) => renderRelight(doc, frame, guide.canvas, instructions(doc, targets, placements, frame), signal)
+}
+
+export async function relight(doc: ImageDocument, placements: ReadonlyMap<string, ImageDocument>, signal: AbortSignal) {
+  signal.throwIfAborted()
+  const render = prepareRelight(doc, placements)
+  return render ? render(signal) : doc
+}
+
+async function renderRelight(
+  doc: ImageDocument, frame: ReturnType<typeof lightingFrame>, guide: HTMLCanvasElement,
+  prompt: string, signal: AbortSignal,
+): Promise<ImageDocument> {
+  signal.throwIfAborted()
+  const { width, height, size, x, y, ratio } = frame
   const base = surface(width, height)
   base.save()
   base.translate(x, y)
@@ -185,11 +197,11 @@ export async function relight(
   // highlight can stay on the subjects while the render reaches the scene.
   // Keep the 1K reference lossless so input compression cannot become a
   // lighting change on otherwise untouched surfaces.
-  const images = await Promise.all([photo(base.canvas), photo(guide.canvas)])
+  const images = await Promise.all([photo(base.canvas), photo(guide)])
   const {
     assets: [asset],
   } = await generate(
-    { task: 'image', size: '1K', ratio, prompt: instructions(doc, targets, placements, frame), images },
+    { task: 'image', size: '1K', ratio, prompt, images },
     signal,
   )
   signal.throwIfAborted()

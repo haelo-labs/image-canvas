@@ -781,6 +781,5 @@ dialog.discard { color-scheme: dark; color: #f7f7f9; text-align: left }
 .key-actions .primary { color:#191625; background:#cec6ff }
 .key-actions .primary:disabled { opacity:.6 }
 .privacy .fit { margin-bottom:12px }
-.relight-action { color:#d3cbff; white-space:nowrap; font-size:.875rem }
 .compatibility { padding:10vh 8vw; line-height:1.55; max-width:42rem; margin:auto }
 .compatibility a { color:#cec6ff }

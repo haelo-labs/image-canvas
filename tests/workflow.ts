@@ -5,6 +5,7 @@ import { surface } from '../src/document/composite.ts'
 import { bytes, decode, dimensions, draw } from '../src/document/raster.ts'
 import { photo } from '../src/ai/client.ts'
 import type { Photo, RequestData } from '../src/ai/protocol.ts'
+import sampleZip from '../src/assets/last-light.zip?url'
 
 const scene = surface(720, 540)
 const subject = surface(720, 540)
@@ -67,15 +68,22 @@ async function sunset(image: Photo) {
   finally { ctx.canvas.width = 0 }
 }
 
+const localFetch = window.fetch.bind(window)
 window.fetch = async (url, init) => {
+  if (url === sampleZip) return localFetch(sampleZip)
   if (byok && typeof url === 'string' && url.startsWith('https://generativelanguage.googleapis.com/v1beta/models/')) {
     if (new Headers(init?.headers).get('x-goog-api-key') !== 'simulated-key-for-ui-checks')
       return Response.json({error:{message:'API_KEY_INVALID'}}, {status:400})
     if (init?.method === 'GET') return Response.json({name:'models/' + url.split('/').at(-1)})
     const request = JSON.parse(String(init?.body))
     const plan = url.includes('gemini-4-neon')
-    const layers = request.contents[0].parts.some((p: {text?:string}) => p.text?.includes('Decompose the first image'))
+    const inputs: { text?: string; inlineData?: Photo }[] = request.contents[0].parts
+    const layers = inputs.some(p => p.text?.includes('Decompose the first image'))
+    const relight = inputs.some(p => p.text?.startsWith('Relight the entire scene'))
+    const images = inputs.flatMap(p => p.inlineData ?? [])
+    if (relight && images.length !== 2) throw new Error('Missing lighting guide')
     const parts = plan ? [{text:'{"action":"image"}'}] :
+      relight ? [{inlineData:await sunset(images[0])}] :
       layers ? [{inlineData:plate},{inlineData:part},{text:'["Ground","Disc"]'}] : [{inlineData:full}]
     document.querySelector('aside')!.textContent = 'TEST ONLY · simulated Google responses · ' + ++calls + ' calls'
     return Response.json({candidates:[{finishReason:'STOP', content:{parts}}]})

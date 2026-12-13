@@ -17,15 +17,15 @@ npm ci
 npm run dev
 ```
 
-Open the local URL printed in your terminal and click **Try sample**. Select the red sail, drag it across the lake, then click **Expand 9 layers**. Choose **Spatial edit** to explore the prepared 3D scene, move the boat and reframe the camera. No API key needed. Save a layered ZIP before closing the tab.
+Open the local URL printed in your terminal and click **Try sample**. Select the red sail, drag it across the lake, then click **Expand 9 layers**. If prompted to connect for relighting, choose **Stay offline** to keep your changes. Choose **Spatial edit** to explore the prepared 3D scene, move the boat and reframe the camera. No API key needed. Save a layered ZIP before closing the tab.
 
 ## Use your own Gemini API key
 
 1. [Create a key in Google AI Studio](https://aistudio.google.com/apikey) for a [paid project](https://aistudio.google.com/docs/billing#setup-billing) with access to Gemini 4 Neon and Nano Banana 3. Restrict it to the Gemini API. Check [eligibility and terms](https://aistudio.google.com/docs/terms) before connecting.
-2. On a trusted HTTPS site or localhost, click the key icon beside **+** in the prompt bar. Paste the key and click **Connect**. Two model lookups check access without generating an image. Submit the edit when you are ready.
+2. On a trusted HTTPS site or localhost, click the key icon beside **+** in the prompt bar. Paste the key and click **Connect**. Two model lookups check access without generating an image. If an action opened the dialog, click **Done** to review its estimated cost. Choose **Continue with AI** to approve it.
 3. Use **Disconnect** to remove or replace the key. Reloading clears it too. Save the document first.
 
-The browser sends the key directly to Google and keeps it in page memory. Only use a browser and extensions you trust. Google bills your project for [AI actions](docs/guide.md#what-gets-sent). Moving, resizing, reordering and adjusting the camera stay local. **AI relight** and rendering a new photo are optional paid actions.
+The browser sends the key directly to Google and keeps it in page memory. Only use a browser and extensions you trust. Google bills your project for [AI actions](docs/guide.md#what-gets-sent). Moving, resizing, reordering and adjusting the camera stay local. After you move, resize or reorder a layer, deselect it to review the cost of AI relighting. Cancel to keep your edits without relighting.
 
 [Connection help](docs/guide.md#api-key-troubleshooting) · [Self-hosting, private server mode and deployment](docs/deployment.md)
 
