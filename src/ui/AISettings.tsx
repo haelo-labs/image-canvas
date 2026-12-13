@@ -6,6 +6,8 @@ import { Failure } from '../../server/google.ts'
 import { count, measuring, stopMetrics } from '../metrics.ts'
 
 export const pricing = 'https://aistudio.google.com/docs/pricing#gemini-nano-banana-3'
+export const independence = 'Image Canvas is not affiliated with Google.'
+
 export function Privacy() {
   const [enabled, setEnabled] = useState(measuring)
   return <details className="privacy">
@@ -14,6 +16,7 @@ export function Privacy() {
     <p>{localServer() ? 'This private development server handles Google requests using its local key.' :
       'The editor keeps your key in page memory until disconnect or reload. It goes directly to Google over HTTPS. Only use a trusted browser without extensions that can read this page.'}</p>
     <p>AI sends relevant images, masks, references, prompts, recent edits and layer details to Google. Google bills your project. Stopping a request may still incur charges.</p>
+    <p>Estimated output costs are $0.034 for a 1K image or $0.13 for four 1K layers, plus input, planning and reasoning. <a href={pricing} target="_blank" rel="noreferrer">Google pricing</a></p>
     <p>Google describes 55 days of abuse monitoring retention for prompts, context and results in its <a href="https://aistudio.google.com/docs/usage-policies" target="_blank" rel="noreferrer">usage policies</a>. Avoid sensitive material.</p>
     <p>On ChatGPT Sites the host measures traffic and may keep operational logs. The editor sends no keys, images or prompts to Sites.
       {enabled ? ' We count sources, feature use, outcomes and timing ranges without tracking cookies.' : ' Optional product metrics are off for this page.'}</p>
@@ -64,30 +67,36 @@ export function AISettings({ ready, change, close }: Props) {
     <h2 id="ai-title">{ready ? 'Google AI connected' : 'Connect Google AI'}</h2>
     {ready ? <>
       <p role="status">{local ? 'Using the private loopback server. Restart with npm run dev to disable it.' :
-        'Both models are listed for this key. Billing and quota are checked by Google when you run an edit.'}</p>
+        'Google lists both models for this key. It checks billing and quota when you use AI.'}</p>
       <div className="key-actions">
         {!local && <button className="fit" onClick={() => { connection.disconnect(); change(false) }}>Disconnect</button>}
         <button className="fit primary" onClick={close}>Done</button>
       </div>
     </> : location.protocol === 'file:' || !window.isSecureContext ? (
-      <p>Use an HTTPS deployment or localhost to connect. Offline editing still works.</p>
+      <p>Use HTTPS or localhost to connect. Offline editing still works.</p>
     ) : <>
-      <p>Use a <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">Google AI Studio key</a> restricted to the Gemini API on a paid project with Gemini 4 Neon and Nano Banana 3. Google bills your project directly.</p>
-      <p>For professional use, age 18+ in <a href="https://aistudio.google.com/docs/available-regions" target="_blank" rel="noreferrer">supported regions</a>. By connecting you confirm eligibility under <a href="https://aistudio.google.com/docs/terms" target="_blank" rel="noreferrer">Google’s terms</a>.</p>
-      <label>Gemini API key
-        <input ref={field} type="password" maxLength={256} disabled={pending} autoComplete="off"
-          autoCorrect="off" autoCapitalize="off" spellCheck={false} placeholder="Paste your key"
-          onKeyDown={e => { if (e.key === 'Enter' && !e.repeat) void connect() }} />
-      </label>
-      <p>Kept in this tab’s memory. Validation checks model access directly with Google without generating an image.</p>
+      <p>Google receives your prompts and images and bills your project for AI edits. This tab sends your key only to Google and clears it on disconnect or reload.</p>
+      <div className="key-label">
+        <label htmlFor="gemini-key">Gemini API key</label>
+        <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">Get a key</a>
+      </div>
+      <input id="gemini-key" ref={field} type="password" maxLength={256} disabled={pending} autoComplete="off"
+        autoCorrect="off" autoCapitalize="off" spellCheck={false} placeholder="Paste your key"
+        onKeyDown={e => { if (e.key === 'Enter' && !e.repeat) void connect() }} />
       {error && <p role="alert">{error}</p>}
+      <p className="eligibility">By connecting, you confirm you’re 18+, in a <a href="https://aistudio.google.com/docs/available-regions" target="_blank" rel="noreferrer">supported region</a> and eligible for professional use under <a href="https://aistudio.google.com/docs/terms" target="_blank" rel="noreferrer">Google’s terms</a>.</p>
       <div className="key-actions">
         <button className="fit" onClick={close}>{pending ? 'Cancel' : 'Stay offline'}</button>
         <button className="fit primary" disabled={pending} onClick={connect}>{pending ? 'Checking…' : 'Connect'}</button>
       </div>
     </>}
-    <p>Estimated image output costs start at $0.034 for 1K. Four 1K layers cost about $0.13, plus input, planning and reasoning. <a href={pricing} target="_blank" rel="noreferrer">Google pricing</a></p>
+    {!local && <details>
+      <summary>API key setup</summary>
+      <p>In <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">Google AI Studio</a>, choose a paid project with Gemini 4 Neon and Nano Banana 3. Restrict the key to the Gemini API.</p>
+      <p>Connecting checks access to both models without generating an image.</p>
+    </details>}
     <Privacy />
+    <footer>{independence}</footer>
   </dialog>
 }
 
@@ -110,7 +119,7 @@ export function ConfirmAI({ title, detail, step, accept, decline }: Charge) {
         <small>{step === 'layout' ? 'Compare the model with the photo and refine the fit.' : 'Compare the result with your photo and saved view. Flag differences without regenerating.'} Uses one extra paid Google analysis.</small>
       </span>
     </label>}
-    <p>Estimates cover image outputs in USD. Google also bills inputs, planning and reasoning. <a href={pricing} target="_blank" rel="noreferrer">Check pricing</a></p>
+    <p className="cost-note">Image estimates are in USD. Google also bills for inputs, planning and reasoning. <a href={pricing} target="_blank" rel="noreferrer">Pricing</a></p>
     <div className="key-actions">
       <button className="fit" onClick={decline}>Cancel</button>
       <button className="fit primary" onClick={() => accept(review)}>Continue with AI</button>

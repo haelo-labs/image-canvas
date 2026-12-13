@@ -13,7 +13,7 @@ Choose **Try sample** to open *Last Light*. Its nine layers are ready to edit wi
 
 ![Last Light expanded into separate layers for the sky, sun, birds, mountains, lake, trees and sailboat](last-light.jpg)
 
-Hold the eye button to compare with the original. Export a **layered ZIP** before leaving to keep your edits. History and attached references last only for the current session.
+Hold the eye button above the prompt to compare with the original. Export a **layered ZIP** before leaving to keep your edits. History and attached references last only for the current session.
 
 ## API key troubleshooting
 
@@ -55,7 +55,7 @@ Each spatial confirmation has its own optional check, off by default. Enabling o
 - **Direct an edit** — Select a layer and ask for a change such as `Make the sail cobalt blue`. Clear its name in the prompt bar to work on the entire picture. To add a movable object, ask for it “on its own layer”.
 - **Retouch a detail** — Try `Remove the jacket draped over the traveler’s arm`. When the planner can locate a single change, the editor blends the patch into the current artwork and keeps pixels outside the patch. The estimated area can be too wide or miss part of the subject. Use the brush when the boundary matters.
 - **Change the light** — Try `Change only the lighting to sunset`. The editor can apply the new light to existing texture where details still line up. Separate lighting from changes to clothing, materials or text to help preserve earlier edits. Zoom in to check faces and lettering.
-- **Paint a region** — Use the brush in the top-right controls, paint over the area and describe the edit. The editor preserves pixels outside the mark. Press Escape to leave the brush.
+- **Paint a region** — Choose the brush above the prompt, paint over the area and describe the edit. The editor preserves pixels outside the mark. Press Escape to leave the brush.
 - **Edit locally** — With a selected layer, `move right 40px`, `resize 340x210` and `bring to front` work without a key. The automatic lighting pass is local even when connected. Use **+** to add a shadow or change live SVG text, font and color. Try the [sample poster](../tests/fixtures/poster.svg).
 - **Save** — Use the download icon for a composite PNG, the selected layer at native resolution, an SVG with live text and embedded raster artwork, or a ZIP that retains the layer stack. Upscaling a download leaves the document unchanged.
 

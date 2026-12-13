@@ -37,9 +37,8 @@
 .original-hold { touch-action:none; -webkit-touch-callout:none; user-select:none }
 .original-hold[aria-pressed=true] { color:#d3cbff; background:#c5bef822 }
 .app:has(.render-stage) .workspace { visibility:hidden }
-.app:has(.render-stage) .hint { visibility:hidden }
 .app:has(.showing-original) .notice { visibility:hidden }
-.app:has(.render-stage:not(.showing-original)) .actions { opacity:.45 }
+.app:has(.render-stage:not(.showing-original)) :is(.actions, .view-controls) { opacity:.45 }
 @media (max-height:550px) {
   .render-stage { inset-block:48px 98px }
   .sent-prompt span { -webkit-line-clamp:1 }

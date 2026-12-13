@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import {
   ArrowUp,
   Brush,
   Eraser,
   ImagePlus,
   FolderOpen,
+  KeyRound,
   Layers,
   MousePointer2,
   Plus,
@@ -25,6 +26,9 @@ import { Menu } from './Menu.tsx'
 export type Mark = NonNullable<Options['mark']>
 interface Props {
   open: () => void
+  openSettings: () => void
+  busy: boolean
+  inert: boolean
   doc?: ImageDocument
   layer?: Layer
   selectScene: () => void
@@ -34,9 +38,7 @@ interface Props {
   submit: (options: Options, from: DOMRect | undefined, clearDraft: () => void) => void
   error: (message: string) => void
   mark?: Mark
-  markArea: (kind?: Mark['kind']) => void
-  brush: { radius: number; erase: boolean }
-  setBrush: (tool: { radius: number; erase: boolean }) => void
+  markArea: (kind: Mark['kind']) => void
   editText: (layer: Layer, style: NonNullable<ReturnType<typeof textStyle>>) => void
   shadow: (value: Layer['shadow']) => void
   remove: () => void
@@ -125,8 +127,50 @@ function EditType({ layer, apply }: { layer: Layer; apply: Props['editText'] }) 
   )
 }
 
+type BrushTool = { radius: number; erase: boolean }
+export function BrushControls({ mark, brush, setBrush, cancel, exit, inert }: {
+  mark: Mark
+  brush: BrushTool
+  setBrush: (tool: BrushTool) => void
+  cancel: () => void
+  exit: () => void
+  inert: boolean
+}) {
+  return (
+    <div className="brush-controls" inert={inert}>
+      {mark.kind === 'isolate' && <span>Tap an object</span>}
+      <button title="Paint" aria-pressed={!brush.erase} onClick={() => setBrush({ ...brush, erase: false })}>
+        <Brush size={15} />
+      </button>
+      <button title="Erase" aria-pressed={brush.erase} onClick={() => setBrush({ ...brush, erase: true })}>
+        <Eraser size={15} />
+      </button>
+      <input
+        type="range"
+        min="2"
+        max="90"
+        value={brush.radius}
+        aria-label="Brush size"
+        onChange={(e) => setBrush({ ...brush, radius: +e.target.value })}
+      />
+      <button
+        title="Clear marks"
+        onClick={() => {
+          cancel()
+          mark.canvas.getContext('2d')!.clearRect(0, 0, mark.canvas.width, mark.canvas.height)
+        }}
+      >
+        <Trash2 size={15} />
+      </button>
+      <button title="Exit region" onClick={exit}>
+        <X size={15} />
+      </button>
+    </div>
+  )
+}
+
 export function Prompt(props: Props) {
-  const { doc, layer, mark, pending, ready, brush, setBrush } = props
+  const { doc, layer, mark, pending, ready } = props
   const [prompt, setPrompt] = useState('')
   const [refs, setRefs] = useState<Photo[]>([])
   const [adding, setAdding] = useState(false)
@@ -135,11 +179,12 @@ export function Prompt(props: Props) {
   const action = mark?.kind === 'isolate' ? 'Isolate' : doc ? 'Apply' : 'Generate'
   const hint = ready ? action + ' · Google bills AI requests' : 'Connect your Google API key for AI edits'
   const live = textStyle(layer)
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (CSS.supports('field-sizing: content')) return
     const el = field.current!
     el.style.height = 'auto'
     el.style.height = el.scrollHeight + 'px'
-  }, [prompt, pending])
+  }, [prompt, pending, layer, mark, adding, doc])
   async function attach(files: File[]) {
     if (refs.length + files.length > 8) return props.error('Attach up to eight references.')
     setAdding(true)
@@ -174,39 +219,8 @@ export function Prompt(props: Props) {
   }
   return (
     <>
-      {!pending && mark && (
-        <div className="brush-controls">
-          {mark.kind === 'isolate' && <span>Tap an object</span>}
-          <button title="Paint" aria-pressed={!brush.erase} onClick={() => setBrush({ ...brush, erase: false })}>
-            <Brush size={15} />
-          </button>
-          <button title="Erase" aria-pressed={brush.erase} onClick={() => setBrush({ ...brush, erase: true })}>
-            <Eraser size={15} />
-          </button>
-          <input
-            type="range"
-            min="2"
-            max="90"
-            value={brush.radius}
-            aria-label="Brush size"
-            onChange={(e) => setBrush({ ...brush, radius: +e.target.value })}
-          />
-          <button
-            title="Clear marks"
-            onClick={() => {
-              props.cancel()
-              mark.canvas.getContext('2d')!.clearRect(0, 0, mark.canvas.width, mark.canvas.height)
-            }}
-          >
-            <Trash2 size={15} />
-          </button>
-          <button title="Exit region" onClick={() => props.markArea()}>
-            <X size={15} />
-          </button>
-        </div>
-      )}
       {!pending && !!refs.length && (
-        <div className="refs">
+        <div className="refs" inert={props.inert}>
           {refs.map((r, i) => (
             <button
               key={i}
@@ -219,7 +233,7 @@ export function Prompt(props: Props) {
           ))}
         </div>
       )}
-      <div className="prompt">
+      <div className="prompt" inert={props.inert}>
         <input
           ref={file}
           hidden
@@ -267,6 +281,11 @@ export function Prompt(props: Props) {
             </>
           )}
         </Menu>}
+        <button type="button" className="icon key-button" onClick={props.openSettings} aria-pressed={ready}
+          aria-label={ready ? 'Google AI connected' : 'Connect Google AI'} disabled={pending || props.busy}
+          title={ready ? 'Google AI connected · Manage key' : 'Connect Google AI'}>
+          <KeyRound size={18} />
+        </button>
         {layer && !pending && (
           <button
             className="target"
@@ -287,7 +306,7 @@ export function Prompt(props: Props) {
             adding
               ? 'Attaching…'
               : mark?.kind === 'isolate'
-                ? 'Describe or tap an object…'
+                ? 'Describe an object…'
                 : doc
                   ? 'Describe an edit…'
                   : 'Imagine something...'

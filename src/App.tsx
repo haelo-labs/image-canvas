@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type DragEvent } from 'react'
-import { Box, Brush, Eye, KeyRound, FilePlus2, Layers, LoaderCircle, Scan, X, Undo2, Redo2, Check } from 'lucide-react'
+import { Box, Brush, Eye, RefreshCw, Layers, LoaderCircle, Scan, X, Undo2, Redo2, Check } from 'lucide-react'
 import { dispose, importFile, type ImportedDocument } from './document/import.ts'
 import type { ImageDocument } from './document/model.ts'
 import { createRenderer, prepare } from './canvas/renderer.ts'
@@ -13,7 +13,7 @@ import { flatten, surface } from './document/composite.ts'
 import { archive, download, exportFile } from './document/export.ts'
 import { changeText } from './document/svg.ts'
 import { Export } from './ui/Export.tsx'
-import { Prompt, type Mark } from './ui/Prompt.tsx'
+import { BrushControls, Prompt, type Mark } from './ui/Prompt.tsx'
 import { DiscardDialog } from './ui/DiscardDialog.tsx'
 import { Help } from './ui/Help.tsx'
 import { LayerPicker } from './ui/LayerPicker.tsx'
@@ -53,7 +53,7 @@ function Hint({ info, editor }: { info: ViewInfo; editor: ReturnType<typeof bind
   if (info.count === 1)
     return (
       <span>
-        Single layer <b>·</b> {info.selection ? 'Drag handles to resize' : 'Drag to pan'} <b>·</b> Pinch to zoom
+        Single layer<span className="tip">{info.selection ? 'Drag handles to resize' : 'Drag to pan · Pinch to zoom'}</span>
       </span>
     )
   return (
@@ -94,7 +94,7 @@ function Hint({ info, editor }: { info: ViewInfo; editor: ReturnType<typeof bind
             : info.expanded
               ? 'Alt + scroll to explore'
               : info.selection
-                ? 'Drag to move · Space + drag to pan'
+                ? 'Drag to move'
                 : 'Shift + drag horizontally'}
         </span>
       )}
@@ -600,62 +600,44 @@ export default function App() {
             <span className="wordmark">Image Canvas <span>by Haelō Labs</span></span>
           )}
         </div>
-        <div className="actions">
-          <button
-            className="icon history"
-            aria-label="Undo"
-            title="Undo · ⌘/Ctrl + Z"
-            disabled={historyLocked || !sessionDoc || !(info?.canUndo || session?.generated)}
-            onClick={() => history()}
-          >
-            <Undo2 size={17} />
-          </button>
-          <button
-            className="icon history"
-            aria-label="Redo"
-            title={blank ? 'Redo generation' : 'Redo · ⌘/Ctrl + Shift + Z'}
-            disabled={historyLocked || !(blank || info?.canRedo)}
-            onClick={() => history(true)}
-          >
-            <Redo2 size={17} />
-          </button>
-          {sessionDoc ? (
-            <>
-              <button
-                className="icon original-hold"
-                title="Press and hold to show original"
-                aria-label="Show original"
-                aria-pressed={original}
-                disabled={!session?.edited}
-                onContextMenu={e => e.preventDefault()}
-                onPointerDown={(e) => {
-                  if (e.currentTarget.disabled || e.button || !e.isPrimary) return
-                  e.currentTarget.setPointerCapture(e.pointerId)
-                  setOriginal(true)
-                }}
-                onPointerUp={() => setOriginal(false)}
-                onLostPointerCapture={() => setOriginal(false)}
-                onPointerCancel={() => setOriginal(false)}
-                onBlur={() => setOriginal(false)}
-                onKeyDown={(e) => {
-                  if (e.key === ' ' || e.key === 'Enter') {
-                    e.preventDefault()
-                    setOriginal(true)
-                  }
-                }}
-                onKeyUp={e => { if (e.key === ' ' || e.key === 'Enter') setOriginal(false) }}
-              ><Eye size={18}/></button>
+        {session && (
+          <div className="view-controls" role="group" aria-label="History and zoom">
+            <button
+              className="icon history"
+              aria-label="Undo"
+              title="Undo · ⌘/Ctrl + Z"
+              disabled={historyLocked || !sessionDoc || !(info?.canUndo || session?.generated)}
+              onClick={() => history()}
+            >
+              <Undo2 size={17} />
+            </button>
+            <button
+              className="icon history"
+              aria-label="Redo"
+              title={blank ? 'Redo generation' : 'Redo · ⌘/Ctrl + Shift + Z'}
+              disabled={historyLocked || !(blank || info?.canRedo)}
+              onClick={() => history(true)}
+            >
+              <Redo2 size={17} />
+            </button>
+            {sessionDoc && (
               <button
                 type="button"
-                className="icon paint-toggle"
-                aria-label="Paint a region"
-                title={mark?.kind === 'strict' ? 'Exit paint (Esc)' : 'Paint a region'}
-                aria-pressed={mark?.kind === 'strict'}
-                disabled={running || busy || mark?.kind === 'isolate' || !!info?.moving || !!pendingResult.current}
-                onClick={() => markArea(mark ? undefined : 'strict')}
+                className="fit fit-view"
+                title="Fit view (0)"
+                aria-label="Fit view"
+                onClick={() => controller.current?.fit()}
               >
-                <Brush size={18} />
+                <Scan size={16} />
+                <span>{info?.zoom ?? 100}%</span>
               </button>
+            )}
+          </div>
+        )}
+        <div className="actions">
+          <Help />
+          {sessionDoc ? (
+            <>
               <button
                 type="button"
                 className="fit spatial-entry"
@@ -686,16 +668,6 @@ export default function App() {
               >
                 <Box size={16} /><span>Spatial edit</span>
               </button>
-              <button
-                type="button"
-                className="fit fit-view"
-                title="Fit view (0)"
-                aria-label="Fit view"
-                onClick={() => controller.current?.fit()}
-              >
-                <Scan size={16} />
-                <span>{info?.zoom ?? 100}%</span>
-              </button>
               <Export doc={sessionDoc} original={session?.original} layer={layer} run={save} ready={ready} busy={running} />
               <button
                 className="fit start-fresh"
@@ -704,7 +676,7 @@ export default function App() {
                 onClick={() => requestReset('fresh')}
                 disabled={busy}
               >
-                <FilePlus2 size={16} /> <span>Start fresh</span>
+                <RefreshCw size={16} /> <span>Start fresh</span>
               </button>
             </>
           ) : (
@@ -713,12 +685,6 @@ export default function App() {
               Try sample
             </button>
           )}
-          <button type="button" className="icon key-button" onClick={openSettings} aria-pressed={ready}
-            aria-label={ready ? 'Google AI connected' : 'Connect Google AI'} disabled={running || busy}
-            title={ready ? 'Google AI connected · Manage key' : 'Connect Google AI'}>
-            <KeyRound size={18} />
-          </button>
-          <Help />
         </div>
       </header>
 
@@ -763,9 +729,9 @@ export default function App() {
           <LoaderCircle size={20} /> Opening…
         </div>
       )}
-      <div className="dock" inert={original}>
+      <div className="dock">
         {error && (
-          <div className="error" role="alert">
+          <div className="error" inert={original} role="alert">
             {error}
             {pendingResult.current && (
               <>
@@ -788,13 +754,13 @@ export default function App() {
           </div>
         )}
         {progress && !stage && (
-          <div className="notice working" role="status">
+          <div className="notice working" inert={original} role="status">
             {progress}
             <button onClick={cancel}>Cancel</button>
           </div>
         )}
         {done && !progress && !error && (
-          <div className="notice" role="status">
+          <div className="notice" inert={original} role="status">
             <Check size={15} />
             {done}
             {done !== 'Export ready' && (before || info?.canUndo || session?.generated) && (
@@ -810,20 +776,63 @@ export default function App() {
             </button>
           </div>
         )}
-        {info && sessionDoc && !mark && !stage && (
-          <div className="hint" aria-live="polite">
-            <Hint info={info} editor={controller.current} />
-            {lighting?.doc === sessionDoc && !running && !info.moving && !info.expanded && !info.selection && (
-              <button className="relight-action" title="One paid 1K lighting pass" onClick={async () => {
-                if (!ready) return openSettings()
-                if (!await approve('Relight this scene?', 'One 1K output costs about $0.034. The current picture and a placement guide go to Google.')) return
-                void run(async (signal, status) => {
-                  status('Matching light and shadows…')
-                  const doc = await measure('relight', signal, () => relight(sessionDoc, lighting.placements, signal))
-                  return { doc, label: 'Lighting updated' }
-                }, sessionDoc, { layers: [...lighting.placements.keys()], placement: true })
-              }}>AI relight</button>
+        {info && sessionDoc && !stage && !(mark && running) && (
+          <div className="canvas-tools">
+            {mark ? (
+              <BrushControls mark={mark} brush={brush} setBrush={setBrush} cancel={cancel} exit={() => markArea()} inert={original} />
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="icon paint-toggle"
+                  aria-label="Paint a region"
+                  title="Paint a region"
+                  inert={original}
+                  disabled={running || busy || !!info?.moving || !!pendingResult.current}
+                  onClick={() => markArea('strict')}
+                >
+                  <Brush size={18} />
+                </button>
+                <div className="hint" inert={original} aria-live="polite">
+                  <Hint info={info} editor={controller.current} />
+                  {lighting?.doc === sessionDoc && !running && !info.moving && !info.expanded && !info.selection && (
+                    <button className="relight-action" title="One paid 1K lighting pass" onClick={async () => {
+                      if (!ready) return openSettings()
+                      if (!await approve('Relight this scene?', 'One 1K output costs about $0.034. The current picture and a placement guide go to Google.')) return
+                      void run(async (signal, status) => {
+                        status('Matching light and shadows…')
+                        const doc = await measure('relight', signal, () => relight(sessionDoc, lighting.placements, signal))
+                        return { doc, label: 'Lighting updated' }
+                      }, sessionDoc, { layers: [...lighting.placements.keys()], placement: true })
+                    }}>AI relight</button>
+                  )}
+                </div>
+              </>
             )}
+            <button
+              className="icon original-hold"
+              title="Press and hold to show original"
+              aria-label="Show original"
+              aria-pressed={original}
+              disabled={!session?.edited || running || busy}
+              onContextMenu={e => e.preventDefault()}
+              onPointerDown={(e) => {
+                if (e.currentTarget.disabled || e.button || !e.isPrimary) return
+                e.currentTarget.setPointerCapture(e.pointerId)
+                setOriginal(true)
+              }}
+              onPointerUp={() => setOriginal(false)}
+              onLostPointerCapture={() => setOriginal(false)}
+              onPointerCancel={() => setOriginal(false)}
+              onBlur={() => setOriginal(false)}
+              onKeyDown={(e) => {
+                if (e.key === ' ' || e.key === 'Enter') {
+                  e.preventDefault()
+                  setOriginal(true)
+                }
+              }}
+              onKeyUp={e => { if (e.key === ' ' || e.key === 'Enter') setOriginal(false) }}
+            ><Eye size={18}/></button>
           </div>
         )}
         <Prompt
@@ -836,8 +845,9 @@ export default function App() {
           selectScene={() => controller.current?.select(null)}
           mark={mark}
           markArea={markArea}
-          brush={brush}
-          setBrush={setBrush}
+          openSettings={openSettings}
+          busy={busy}
+          inert={original}
           pending={running}
           cancel={cancel}
           error={(message) => {
