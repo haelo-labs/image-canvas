@@ -110,6 +110,7 @@ function Hint({ info, editor }: { info: ViewInfo; editor: ReturnType<typeof bind
 export default function App() {
   const inputRef = useRef<HTMLInputElement>(null)
   const hostRef = useRef<HTMLDivElement>(null)
+  const toolsRef = useRef<HTMLDivElement>(null)
   const controller = useRef<ReturnType<typeof bindCanvas> | null>(null)
   const [session, setSession] = useState<Session | null>(null)
   const [recovery] = useState(() => createRecovery())
@@ -174,6 +175,7 @@ export default function App() {
   const pendingResult = useRef<{ result: Change; base?: ImageDocument } | null>(null)
   const sessionDoc = blank ? undefined : session?.document
   const running = !!progress
+  const showTools = info && sessionDoc && !stage && !(mark && running)
   const historyLocked = running || busy || original || !!info?.moving
   const layer = sessionDoc?.layers.find((l) => l.id === info?.id)
   const open = () => {
@@ -306,6 +308,36 @@ export default function App() {
   useLayoutEffect(() => {
     controller.current?.setBrush(mark ? { ...brush, canvas: mark.canvas } : null)
   }, [mark, brush, session, restoring])
+
+  useLayoutEffect(() => {
+    const tools = toolsRef.current
+    const host = hostRef.current
+    if (!tools || !host) return
+    const app = host.parentElement!
+    const images = app.querySelectorAll(original ? '.showing-original .render-frame' : '.workspace .flat, .workspace .plane')
+    let observer: IntersectionObserver
+    // Clip the observer to the toolbar. The browser tracks canvas transforms
+    // while panning and zooming, without measuring layout on every frame.
+    const resize = new ResizeObserver(() => {
+      observer?.disconnect()
+      const bounds = app.getBoundingClientRect()
+      const bar = tools.getBoundingClientRect()
+      const margin = [bounds.top - bar.top, bar.right - bounds.right, bar.bottom - bounds.bottom, bounds.left - bar.left]
+      const behind = new Set<Element>()
+      observer = new IntersectionObserver(entries => {
+        for (const entry of entries) {
+          if (entry.intersectionRatio > 0) behind.add(entry.target)
+          else behind.delete(entry.target)
+        }
+        tools.toggleAttribute('data-over-image', behind.size > 0)
+      }, { root: app, rootMargin: margin.map(n => n + 'px').join(' '), threshold: 1e-8 })
+      images.forEach(image => observer.observe(image))
+    })
+    resize.observe(app)
+    resize.observe(tools.parentElement!)
+    resize.observe(tools)
+    return () => { resize.disconnect(); observer?.disconnect() }
+  }, [sessionDoc, showTools, original])
 
   useLayoutEffect(() => {
     if (restoring || !session || leaving.current) return
@@ -881,8 +913,8 @@ export default function App() {
             </button>
           </div>
         )}
-        {info && sessionDoc && !stage && !(mark && running) && (
-          <div className="canvas-tools">
+        {showTools && (
+          <div className="canvas-tools" ref={toolsRef}>
             {mark ? (
               <BrushControls mark={mark} brush={brush} setBrush={setBrush} clear={() => {
                 cancel()

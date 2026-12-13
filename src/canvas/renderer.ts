@@ -287,6 +287,7 @@ export function createRenderer(host: HTMLDivElement, initial: ImageDocument, ass
       const over = texture.layer.id === hover
       element.style.transform = cssMatrix(projection, texture, units)
       element.style.zIndex = String(i)
+      element.hidden = opacity === 0
       element.style.opacity = String(opacity)
       preview.style.borderRadius = radius / units + 'px'
       const shadow = shadowProjection(texture.layer, committed)

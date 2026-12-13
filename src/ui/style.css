@@ -279,13 +279,12 @@ textarea::placeholder { color: #97979f }
   animation: appear .35s ease-out;
 }
 .editing { background: #111114 }
-.zoomed .brand, .zoomed .actions, .zoomed .view-controls, .zoomed .canvas-tools {
+.zoomed .brand, .zoomed .actions, .zoomed .view-controls {
   background: #101014b8;
   backdrop-filter: blur(16px);
   border-radius: 24px;
 }
 .zoomed .brand { padding: 6px 12px 6px 8px; margin-left: -8px }
-.zoomed .hint { color: #f0f0f2 }
 .zoomed .icon { color: #eee }
 /* The camera fits between the header and composer. Pan and zoom remain
    available over the full canvas, including art moved into the margins. */
@@ -378,12 +377,16 @@ textarea::placeholder { color: #97979f }
   max-width: 100%;
   padding: 2px;
   margin-bottom: -8px;
-  background: #19191dec;
-  backdrop-filter: blur(16px);
-  border: 1px solid #ffffff12;
+  border: 1px solid transparent;
   border-radius: 24px;
   pointer-events: auto;
 }
+.canvas-tools[data-over-image] {
+  background: #19191dec;
+  backdrop-filter: blur(16px);
+  border-color: #ffffff12;
+}
+.canvas-tools[data-over-image] .hint { color: #f0f0f2 }
 .canvas-tools .icon { color: #d2d2db }
 .hint {
   min-width: 0;
