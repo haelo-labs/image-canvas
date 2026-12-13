@@ -104,21 +104,75 @@ dialog.studio {
 .studio-framing { z-index: 1 }
 .studio-framing button.studio-back { width: auto; padding: 0 16px }
 .studio-tools button.studio-tool-label { width: auto; padding: 0 12px; font-size: 12px }
-@media (max-width: 750px) {
+.studio-history { display: contents }
+.studio-instructions .studio-touch { display: none }
+@media (max-width: 750px), (pointer: coarse) and (max-width: 960px) and (max-height: 540px) {
   .spatial-entry span, .studio-back span, .studio-title span, .studio-done .lucide { display: none }
-  .studio-top .studio-back { width: 39px; padding: 0 }
-  .studio-top { grid-template-columns: auto 1fr auto; gap: 12px }
-  .studio-inset:not([hidden]) { top: 72px }
-  .studio-photo canvas { max-width: min(38vw,225px); max-height: min(32dvh,250px) }
+  .studio-top {
+    inset: 0 0 auto;
+    padding: var(--bar-top) max(14px,env(safe-area-inset-right)) 24px max(14px,env(safe-area-inset-left));
+    grid-template-columns: auto 1fr auto;
+    gap: 8px;
+  }
+  .studio-top:not(.studio-framing) {
+    background: linear-gradient(#e4e4e9f2, #e4e4e9b3 59%, transparent);
+  }
+  .studio-top button, .studio-state button, .studio-reframe, .studio-photo.inspecting button {
+    height: 44px;
+    font-size: 14px;
+  }
+  .studio-top:not(.studio-framing) .studio-back {
+    width: 44px;
+    padding: 0;
+    background: none;
+    box-shadow: none;
+    backdrop-filter: none;
+  }
+  .studio-back svg, .studio-tools button svg { width: 21px; height: 21px }
+  .studio-title { white-space: nowrap; text-shadow: 0 1px 5px #fffd }
+  .studio-inset:not([hidden]) {
+    top: calc(var(--bar-top) + 44px + var(--bar-gap));
+    right: max(14px,env(safe-area-inset-right));
+  }
+  .studio-photo:not(.framing, .inspecting) { min-height: 44px }
+  .studio-photo canvas { max-width: min(50vw - 80px, 190px); max-height: min(27dvh, 250px) }
+  .studio-expand svg { opacity: 1; width: 23px; height: 23px; padding: 5px }
+  .studio-reframe { font-size: 13px }
+  .studio-reframe svg { width: 16px; height: 16px }
   .studio-instructions { flex-direction: column; gap: 5px }
-  .studio-tools { gap: 1px; padding: 6px }
-  .studio-pick { padding: 0 7px; gap: 4px }
-  .studio-tools button { width: 33px; height: 33px }
+  .studio-instructions .studio-keys { display: none }
+  .studio-instructions .studio-touch { display: flex }
+
+  /* Keep the fixed history row relative to the screen, clear of the object picker. */
+  .studio-bottom { inset-inline: 0; margin-inline: auto; translate: none; width: calc(100% - 24px) }
+  .studio-tools { gap: 2px; padding: 6px; backdrop-filter: none; font-size: 14px }
+  .studio-history {
+    position: fixed;
+    top: calc(var(--bar-top) + 44px + var(--bar-gap));
+    left: 50%;
+    translate: -50% 0;
+    display: flex;
+    border-radius: 24px;
+    background: #ffffffcf;
+    backdrop-filter: blur(12px);
+  }
+  .studio-history i { display: none }
+  .studio-history button { color: #24232d }
+  .studio-history button:hover:not(:disabled) { background: #2020300b }
+  .studio-tools button, .studio-alert button { width: 44px; height: 44px; flex: none }
+  .studio-tools button.studio-tool-label { font-size: 14px; padding: 0 9px }
+  .studio-pick { height: 44px; min-width: 44px; padding: 0 7px; gap: 4px }
+  .studio-pick select { height: 100%; font-size: 16px }
+  .studio-pick svg { flex: none }
 }
 @media (max-width: 465px) {
   .studio-title .lucide { display: none }
-  .studio-top .studio-done { padding: 0 12px; font-size: 12px }
-  .studio-instructions { font-size: 11px }
+  .studio-top .studio-done { padding: 0 12px }
+}
+@media (max-width: 360px) {
+  .studio-tools button.studio-tool-label { padding: 0 6px; font-size: 13px }
+  .studio-tools i { margin-inline: 2px }
+  .studio-top .studio-back, .studio-top .studio-done { padding-inline: 10px }
 }
 @media (max-height: 510px) {
   .studio-photo canvas { max-height: 33dvh; max-width: min(28vw,220px) }

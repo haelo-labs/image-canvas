@@ -304,10 +304,11 @@ async function run() {
     const source = { ...initial, layers: [{ ...initial.layers[0], image: await createImageBitmap(flat.canvas) }] }
     const calls = requests.length
     const offers: [string, Partial<Job>][] = [
-      ['Generate an image?', {}],
-      ['Edit this image?', { doc: source }],
-      ['Reframe the photo?', { doc: source, options: { prompt: 'Reframe the photo from the left edge.', references: [] } }],
-      ['Edit the painted area?', { doc: source, options: { ...job.options, mark: { kind: 'strict', canvas: fg.canvas } } }],
+      ['generate an image', {}],
+      ['edit this image', { doc: source }],
+      ['edit this layer', { doc: source, layer: source.layers[0] }],
+      ['reframe the photo', { doc: source, options: { prompt: 'Reframe the photo from the left edge.', references: [] } }],
+      ['edit the painted area', { doc: source, options: { ...job.options, mark: { kind: 'strict', canvas: fg.canvas } } }],
       ['layers', { doc: source, options: { prompt: 'separate into layers', references: [] } }],
       ['layers', { doc: source, options: { ...job.options, mark: { kind: 'isolate', canvas: fg.canvas } } }],
     ]
@@ -317,7 +318,7 @@ async function run() {
       try {
         await makeEdit({
           ...job, ...changes, configured: false,
-          confirmPrompt: async (title, detail) => { if (detail.includes('$')) offer = title; throw declined },
+          confirmPrompt: async (action, detail) => { if (detail.includes('$')) offer = action; throw declined },
           confirmLayers: async (size, count) => { if (size && count > 0) offer = 'layers'; throw declined },
         })
       } catch (error) {

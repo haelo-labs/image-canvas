@@ -302,7 +302,7 @@ export function SpatialEditor({ doc, source, close, apply, confirmRender }: Prop
             <Box size={18} /> Spatial edit{' '}
             <span
               title={
-                prepared(doc) ? 'Prepared sample · Explore without Google AI' : model &&
+                prepared(doc) ? 'Prepared sample · Explore without Gemini' : model &&
                 (model.depthSource === 'map'
                   ? 'Scene layout refined with a depth map'
                   : 'Using scene layout only. No usable depth map was returned.')
@@ -315,7 +315,7 @@ export function SpatialEditor({ doc, source, close, apply, confirmRender }: Prop
             className="studio-done"
             disabled={!changed || inspect}
             onClick={render}
-            title={changed ? 'Render with Google AI · Billed by Google' : 'Move or remove an object, or reframe the photo'}
+            title={changed ? 'Render with Gemini · Billed by Google' : 'Move or remove an object, or reframe the photo'}
           >
             <Check size={16} /> {direct ? 'Render from 3D' : 'Done & render'}
           </button>
@@ -333,7 +333,7 @@ export function SpatialEditor({ doc, source, close, apply, confirmRender }: Prop
                   setAttempt((a) => a + 1)
                 }}
               >
-                {prepared(doc) ? 'Retry' : 'Retry with AI'}
+                {prepared(doc) ? 'Retry' : 'Retry with Gemini'}
               </button>
             </>
           ) : (
@@ -460,28 +460,22 @@ export function SpatialEditor({ doc, source, close, apply, confirmRender }: Prop
                         <Trash2 size={16} />
                       </button>
                     )}
-                    <i />
-                    <button
-                      disabled={!past.length}
-                      onClick={() => undo()}
-                      aria-label="Undo spatial edit"
-                      title="Undo spatial edit"
-                    >
-                      <Undo2 size={17} />
-                    </button>
-                    <button
-                      disabled={!future.length}
-                      onClick={() => undo(true)}
-                      aria-label="Redo spatial edit"
-                      title="Redo spatial edit"
-                    >
-                      <Redo2 size={17} />
-                    </button>
+                    <div className="studio-history" role="group" aria-label="Spatial history">
+                      <i />
+                      <button disabled={!past.length} onClick={() => undo()}
+                        aria-label="Undo spatial edit" title="Undo spatial edit">
+                        <Undo2 size={17} />
+                      </button>
+                      <button disabled={!future.length} onClick={() => undo(true)}
+                        aria-label="Redo spatial edit" title="Redo spatial edit">
+                        <Redo2 size={17} />
+                      </button>
+                    </div>
                   </>
                 )}
               </div>
               <div className="studio-instructions">
-                {composing
+                <span className="studio-keys">{composing
                   ? pan
                     ? 'Drag to pan · Scroll to zoom · Arrows rotate 1°'
                     : 'Drag to orbit · Scroll to zoom · Arrows rotate 1°'
@@ -489,7 +483,10 @@ export function SpatialEditor({ doc, source, close, apply, confirmRender }: Prop
                     ? 'Drag to pan · Scroll to zoom'
                     : subject
                       ? 'Drag to move · ↑ ↓ change depth · Backspace to remove'
-                      : 'Drag an object to move · Drag empty space to orbit'}
+                      : 'Drag an object to move · Drag empty space to orbit'}</span>
+                <span className="studio-touch">
+                  {pan ? 'Drag to pan' : composing ? 'Drag to orbit' : subject ? 'Drag the object to move it' : 'Drag empty space to orbit'} · Pinch to zoom
+                </span>
                 {composing ? (
                   <span>
                     <Camera size={13} /> {angle}

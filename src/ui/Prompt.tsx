@@ -176,7 +176,7 @@ export function Prompt(props: Props) {
   const file = useRef<HTMLInputElement>(null)
   const field = useRef<HTMLTextAreaElement>(null)
   const action = mark?.kind === 'isolate' ? 'Isolate' : doc ? 'Apply' : 'Generate'
-  const hint = ready ? action + ' · Google bills AI requests' : 'Connect your Google API key for AI edits'
+  const hint = ready ? action + ' · Google bills Gemini requests' : 'Connect your Gemini API key'
   const live = textStyle(layer)
   useLayoutEffect(() => {
     if (CSS.supports('field-sizing: content')) return
@@ -281,8 +281,8 @@ export function Prompt(props: Props) {
           )}
         </Menu>}
         <button type="button" className="icon key-button" onClick={props.openSettings} aria-pressed={ready}
-          aria-label={ready ? 'Google AI connected' : 'Connect Google AI'} disabled={pending || props.busy}
-          title={ready ? 'Google AI connected · Manage key' : 'Connect Google AI'}>
+          aria-label={ready ? 'Gemini connected' : 'Connect Gemini'} disabled={pending || props.busy}
+          title={ready ? 'Gemini connected · Manage key' : 'Connect Gemini'}>
           <KeyRound size={18} />
         </button>
         {layer && !pending && (

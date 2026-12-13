@@ -4,7 +4,7 @@ import { imageModel, planner, type RequestData, type Result } from './protocol.t
 import { measure } from '../metrics.ts'
 
 const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/'
-export const missingKey = 'Connect your Google API key to use AI. Local editing still works.'
+export const missingKey = 'Connect your Gemini API key. Local editing still works.'
 const network = 'Couldn’t reach Google. Check your connection and API restrictions.'
 const tooLarge = 'The result exceeds the editor’s memory limit. Try a smaller request.'
 
@@ -78,7 +78,7 @@ export function createConnection() {
     const current = lifetime
     const signal = AbortSignal.any([current.signal, AbortSignal.timeout(15_000)])
     await measure('validation', signal, async () => {
-      if (!/^[\w.-]{20,256}$/.test(candidate)) throw new Failure(400, 'Enter a Gemini API key from Google AI Studio.')
+      if (!/^[\w.-]{20,256}$/.test(candidate)) throw new Failure(400, 'Enter a Gemini API key from AI Studio.')
       try {
         await Promise.all([planner, imageModel].map(async model => {
           const info = await google(candidate, signal, model)

@@ -42,7 +42,7 @@ export interface Job {
   layer?: Layer
   options: Options
   configured: boolean
-  confirmPrompt?: (title: string, detail: string) => Promise<void>
+  confirmPrompt?: (action: string, detail: string) => Promise<void>
   confirmLayers?: (size: string, count: number) => Promise<void>
   status: (s: string) => void
   preview?: (target?: string, ratio?: string) => void
@@ -171,11 +171,12 @@ async function paidEdit(job: Job, classify: (name: Operation) => void): Promise<
         if (!job.confirmPrompt) throw new Error(missingKey)
         const size = camera ? '2K' : outputSize(mark ? 'mask' : 'image', prompt, layer?.image ?? doc)
         const price = { '1K': '0.034', '2K': '0.05', '4K': '0.11' }[size]
-        const title = camera ? 'Reframe the photo?' : mark ? 'Edit the painted area?' : doc ? 'Edit this image?' : 'Generate an image?'
-        const detail = camera ? 'Google will use the full picture and your camera instructions.'
-          : mark ? 'Google will use the image, painted area and your instructions.'
-            : 'Google will plan your request. The final size and cost depend on the result.'
-        await job.confirmPrompt(title, detail + ' One ' + size + ' output costs about $' + price + '.')
+        const action = camera ? 'reframe the photo' : mark ? 'edit the painted area'
+          : layer ? 'edit this layer' : doc ? 'edit this image' : 'generate an image'
+        const detail = camera ? 'Gemini will use the full picture and your camera instructions.'
+          : mark ? 'Gemini will use the image, painted area and your instructions.'
+            : 'Gemini will plan your request. The final size and cost depend on the result.'
+        await job.confirmPrompt(action, detail + ' One ' + size + ' output costs about $' + price + '.')
         signal.throwIfAborted()
       }
     }

@@ -159,7 +159,7 @@ export function apiFailure(status: number, task?: RequestData['task'], detail = 
   const scene = task === 'scene'
   if (status === 400) {
     if (/api[ _-]?key.{0,30}(invalid|expired|not valid|missing)|invalid api key/i.test(detail))
-      return new Failure(status, 'The API key is invalid or expired. Replace it in AI settings.')
+      return new Failure(status, 'The API key is invalid or expired. Use the key icon to replace it.')
     if (/schema|too many states|constraint.*complex/i.test(detail))
       return new Failure(
         status,
@@ -176,7 +176,7 @@ export function apiFailure(status: number, task?: RequestData['task'], detail = 
     400: scene
       ? 'The scene analysis request was rejected. Your picture is unchanged.'
       : 'The AI service rejected this request.',
-    401: 'Authentication failed. Check the API key in AI settings.',
+    401: 'Authentication failed. Use the key icon to check your API key.',
     403: 'Access denied. Check your API key and project permissions.',
     404: 'The requested AI model is unavailable for this project.',
     429: 'Request quota reached. Wait a little and try again.',

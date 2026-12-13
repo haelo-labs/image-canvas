@@ -160,7 +160,7 @@ export default function App() {
   const approval = useRef<Charge | null>(null)
   // Keep the original operation suspended through key validation. Only Done
   // reveals its price, and only the separate confirmation can authorize it.
-  function approve(title: string, detail: string, step?: ReviewStep) {
+  function approve(action: string, detail: string, step?: ReviewStep) {
     if (approval.current) return Promise.resolve(false)
     return new Promise<boolean>(resolve => {
       const finish = (ok: boolean) => {
@@ -169,7 +169,7 @@ export default function App() {
         setCharge(undefined)
         resolve(ok)
       }
-      const request: Charge = { title, detail, step, accept: (review = false) => {
+      const request: Charge = { action, detail, step, accept: (review = false) => {
         if (!connected() || approval.current !== request) return finish(false)
         if (step && sessionDoc) chooseReview(sessionDoc, step, review)
         finish(true)
@@ -278,7 +278,7 @@ export default function App() {
     try {
       const render = prepareRelight(doc, changes)
       if (!render) return
-      const ok = await approve('Relight and recompose?', 'Google uses your image and a placement guide to update lighting, shadows and reflections. One 1K output costs about $0.034. Cancel to keep your layout as is.')
+      const ok = await approve('relight and recompose', 'Gemini uses your image and a placement guide to update lighting, shadows and reflections. One 1K output costs about $0.034. Cancel to keep your layout as is.')
       if (!ok || session?.document !== doc) return
       await run(async (signal, status) => {
         status('Relighting and recomposing the scene…')
@@ -581,13 +581,14 @@ export default function App() {
     }
     void run((signal, status) => makeEdit({
       doc: sessionDoc, layer, options, configured: connected(), signal, status,
-      confirmPrompt: async (title, detail) => {
-        if (!await approve(title, detail) && !signal.aborted) cancel()
+      confirmPrompt: async (action, detail) => {
+        if (!await approve(action, detail) && !signal.aborted) cancel()
         signal.throwIfAborted()
       },
       confirmLayers: async (size, plates) => {
         const price = (plates * (size === '1K' ? 0.0336 : 0.0504)).toFixed(2)
-        const ok = await approve('Create separate layers?', `For example, ${plates} outputs at ${size} cost about $${price}. The actual number of layers can vary.`)
+        const action = options.mark?.kind === 'isolate' ? 'isolate the object' : 'create separate layers'
+        const ok = await approve(action, `For example, ${plates} outputs at ${size} cost about $${price}. The actual number of layers can vary.`)
         if (!ok && !signal.aborted) cancel()
         signal.throwIfAborted()
       },
@@ -613,7 +614,7 @@ export default function App() {
     if (format === '2K' || format === '4K' || format === '8K') {
       const step = format === '8K' && needsStep(sessionDoc.width, sessionDoc.height)
       const estimate = format === '2K' ? '0.05' : format === '4K' ? '0.11' : step ? '0.39' : '0.34'
-      if (!await approve('Upscale to ' + format + '?', `About $${estimate} for ${step ? 'two outputs including a 2K intermediate' : 'one output'}.`)) return
+      if (!await approve('upscale to ' + format, `About $${estimate} for ${step ? 'two outputs including a 2K intermediate' : 'one output'}.`)) return
     }
     void run(async (signal, status) => {
       if (format === '2K' || format === '4K' || format === '8K') {
@@ -791,12 +792,12 @@ export default function App() {
                 className="fit spatial-entry"
                 aria-label="Spatial edit"
                 title={prepared(sessionDoc) ? 'Explore the prepared 3D sample for free' : analyzed(sessionDoc)
-                  ? 'Open the saved 3D scene' : 'Build a 3D scene with Google AI'}
+                  ? 'Open the saved 3D scene' : 'Build a 3D scene with Gemini'}
                 disabled={running || busy || !!mark || !!info?.moving || !!pendingResult.current}
                 onClick={async () => {
                   if (!controller.current || active.current) return
                   if (!prepared(sessionDoc) && !analyzed(sessionDoc)) {
-                    if (!await approve('Build a 3D scene?', 'Google analyzes a preview and estimates depth. The 1K map costs about $0.034. Reopening this scene is free.', 'layout')) return
+                    if (!await approve('build a 3D scene', 'Gemini analyzes a preview and estimates depth. The 1K map costs about $0.034. Reopening this scene is free.', 'layout')) return
                   }
                   cancel()
                   setPicker(null)
@@ -832,7 +833,7 @@ export default function App() {
         </div>
       </header>
 
-      {settings && <AISettings ready={ready} done={() => setSettings(false)} close={() => {
+      {settings && <AISettings ready={ready} action={charge?.action} done={() => setSettings(false)} close={() => {
         approval.current?.decline()
         setSettings(false)
       }} change={value => {
@@ -1045,8 +1046,8 @@ export default function App() {
         <SpatialEditor doc={sessionDoc} source={controller.current.composite}
           close={() => setSpatialEditor(undefined)}
           confirmRender={async (direct) => {
-            if (direct) return approve('Render from the 3D view?', 'Use the camera and edits shown in your preview. Google will receive the photo, detail crops and placement guide. This skips AI planning. The image output costs about $0.034 to $0.05.', 'render')
-            return approve('Render the photo?', 'Google will use your picture, detail crops and placement guides. One 1K or 2K output costs about $0.034 to $0.05.', 'render')
+            if (direct) return approve('render from the 3D view', 'Use the camera and edits shown in your preview. Google will receive the photo, detail crops and placement guide. This skips AI planning. The image output costs about $0.034 to $0.05.', 'render')
+            return approve('render the photo', 'Gemini will use your picture, detail crops and placement guides. One 1K or 2K output costs about $0.034 to $0.05.', 'render')
           }}
           apply={async (work, description) => {
             const ok = await run((signal, status) => measure('render', signal, () => work(signal, status)),

@@ -24,8 +24,8 @@ export function Privacy() {
   </details>
 }
 
-type Props = { ready: boolean; change: (ready: boolean) => void; close: () => void; done: () => void }
-export function AISettings({ ready, change, close, done }: Props) {
+type Props = { ready: boolean; action?: string; change: (ready: boolean) => void; close: () => void; done: () => void }
+export function AISettings({ ready, action, change, close, done }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const field = useRef<HTMLInputElement>(null)
   const checking = useRef(false)
@@ -63,11 +63,12 @@ export function AISettings({ ready, change, close, done }: Props) {
   }
   return <dialog className="sheet ai-settings" ref={dialog} aria-labelledby="ai-title"
     onKeyDown={e => e.stopPropagation()} onCancel={close}>
-    <button className="icon dismiss" aria-label="Close AI settings" onClick={close}><X size={18}/></button>
-    <h2 id="ai-title">{ready ? 'Google AI connected' : 'Connect Google AI'}</h2>
+    <button className="icon dismiss" aria-label="Close Gemini settings" onClick={close}><X size={18}/></button>
+    <h2 id="ai-title">{ready ? 'Gemini connected' : action ? 'Connect Gemini to ' + action : 'Connect Gemini'}</h2>
     {ready ? <>
       <p role="status">{local ? 'Using the private loopback server. Restart with npm run dev to disable it.' :
-        'Google checks billing and quota when you use AI. Refreshing clears your API key for security.'}</p>
+        action ? `Choose Done to review the estimated cost to ${action}. Refreshing clears your key.` :
+        'Google checks billing and quota when you use Gemini. Refreshing clears your API key.'}</p>
       <div className="key-actions">
         {!local && <button className="fit" onClick={() => { connection.disconnect(); change(false) }}>Disconnect</button>}
         <button className="fit primary" onClick={done}>Done</button>
@@ -75,7 +76,7 @@ export function AISettings({ ready, change, close, done }: Props) {
     </> : location.protocol === 'file:' || !window.isSecureContext ? (
       <p>Use HTTPS or localhost to connect. Offline editing still works.</p>
     ) : <>
-      <p>Google receives your prompts and images and bills your project for AI edits. This tab sends your key only to Google and clears it on disconnect or reload.</p>
+      <p>{action && 'You’ll review the cost first. '}Your key, prompts and images go directly to Google, which bills your project. Disconnect or refresh to clear your key.</p>
       <div className="key-label">
         <label htmlFor="gemini-key">Gemini API key</label>
         <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">Get a key</a>
@@ -92,7 +93,7 @@ export function AISettings({ ready, change, close, done }: Props) {
     </>}
     {!local && <details>
       <summary>API key setup</summary>
-      <p>In <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">Google AI Studio</a>, choose a paid project with Gemini 4 Neon and Nano Banana 3. Restrict the key to the Gemini API.</p>
+      <p>In <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">AI Studio</a>, choose a paid project with Gemini 4 Neon and Nano Banana 3. Restrict the key to the Gemini API.</p>
       <p>Connecting checks access to both models without generating an image.</p>
     </details>}
     <Privacy />
@@ -100,8 +101,9 @@ export function AISettings({ ready, change, close, done }: Props) {
   </dialog>
 }
 
-export type Charge = { title: string; detail: string; step?: 'layout' | 'render'; accept: (review?: boolean) => void; decline: () => void }
-export function ConfirmAI({ title, detail, step, accept, decline }: Charge) {
+// The same verb phrase names the pending action in both dialogs.
+export type Charge = { action: string; detail: string; step?: 'layout' | 'render'; accept: (review?: boolean) => void; decline: () => void }
+export function ConfirmAI({ action, detail, step, accept, decline }: Charge) {
   const [review, setReview] = useState(false)
   const ref = useRef<HTMLDialogElement>(null)
   useLayoutEffect(() => {
@@ -111,18 +113,18 @@ export function ConfirmAI({ title, detail, step, accept, decline }: Charge) {
   }, [])
   return <dialog className="sheet ai-settings" ref={ref} aria-labelledby="charge-title" onCancel={decline}
     onKeyDown={e => e.stopPropagation()}>
-    <h2 id="charge-title">{title}</h2>
+    <h2 id="charge-title">{action[0].toUpperCase() + action.slice(1)}?</h2>
     <p>{detail}</p>
     {step && <label className="visual-review">
       <input type="checkbox" checked={review} onChange={event => setReview(event.currentTarget.checked)} />
       <span>{step === 'layout' ? 'Double-check the 3D scene' : 'Check framing and fine details'}
-        <small>{step === 'layout' ? 'Compare the model with the photo and refine the fit.' : 'Compare the result with your photo and saved view. Flag differences without regenerating.'} Uses one extra paid Google analysis.</small>
+        <small>{step === 'layout' ? 'Compare the model with the photo and refine the fit.' : 'Compare the result with your photo and saved view. Flag differences without regenerating.'} Uses one extra paid Gemini analysis.</small>
       </span>
     </label>}
     <p className="cost-note">Image estimates are in USD. Google also bills for inputs, planning and reasoning. <a href={pricing} target="_blank" rel="noreferrer">Pricing</a></p>
     <div className="key-actions">
       <button className="fit" onClick={decline}>Cancel</button>
-      <button className="fit primary" onClick={() => accept(review)}>Continue with AI</button>
+      <button className="fit primary" onClick={() => accept(review)}>Continue with Gemini</button>
     </div>
   </dialog>
 }

@@ -73,7 +73,7 @@ ${numbers([['Sample opened', n('sample')], ['Imported', n('import')], ['3D edito
 <h2>Activity over time</h2><article class="chart"><div><span>${range==='all'?'Month':'Day'}</span><span>Sample</span><span>Import</span><span>First AI</span><span>Export</span></div>${chart || '<p>No recorded activity yet.</p>'}</article>
 <h2>Acquisition</h2>${numbers([['X', n('source.x')], ['GitHub', n('source.github')], ['Direct / unknown', n('source.direct')], ['Other referrals', n('source.other')]])}
 <p>Source events use the referring host or allowlisted utm_source. Missing referrers appear as direct. Counts represent measured page loads.</p>
-<h2>Google AI connection</h2>${numbers([['Settings opened',n('settings')], ['Attempted',n('connect')], ['Connected',n('validation','success')],
+<h2>Gemini connection</h2>${numbers([['Settings opened',n('settings')], ['Attempted',n('connect')], ['Connected',n('validation','success')],
     ['Validation failures',totals(rows.filter(r => r.name === 'validation')).failed], ['First AI per page',n('first')],
     ['Attempts / opens',rate(n('connect'),n('settings'))], ['Connected / attempts',rate(n('validation','success'), n('connect'))]])}
 <p>Ratios compare event totals. A visitor can contribute several events. First AI counts one successful operation per editor page lifetime.</p>

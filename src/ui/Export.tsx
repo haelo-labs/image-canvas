@@ -52,7 +52,7 @@ export function Export({
         Editable SVG
       </button>
       <hr />
-      <p>AI upscale · {ready ? 'Billed by Google' : 'Connect Google AI'}</p>
+      <p>AI upscale · {ready ? 'Billed by Google' : 'Connect Gemini'}</p>
       <div className="upscale-options">
         {['2K', '4K', '8K'].map((size) => (
           <button key={size} disabled={busy} onClick={() => run(size)}>
