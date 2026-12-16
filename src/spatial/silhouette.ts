@@ -120,7 +120,8 @@ function expand(bits: Uint8Array, width: number, height: number, radius: number)
   for (let x = 0; x < width; x++) sweep(temp, bits, x, height, width)
 }
 
-// Only measured layer alpha is allowed to widen the proxy at a destination.
+// Layer alpha or the native builder's predicted subject outline can extend
+// beyond the mesh at its new position.
 // Translate each source sample in world coordinates before projecting it.
 // Never paint this extra coverage over an existing foreground surface.
 export function movedSilhouettes(

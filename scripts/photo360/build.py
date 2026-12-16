@@ -25,6 +25,22 @@ def image(file):
     return cv.cvtColor(bgr, cv.COLOR_BGR2RGB)
 
 
+def source_silhouettes(labels, groups):
+    """Keep the original predicted outlines for edits, independent of the fitted meshes."""
+    h, w = labels.shape
+    scale = min(1.0, 704 / max(h, w))  # Match the editor's largest edit mask.
+    size = (max(1, round(w * scale)), max(1, round(h * scale)))
+    small = cv.resize(labels, size, interpolation=cv.INTER_NEAREST_EXACT)
+    ids = np.zeros(small.shape, np.uint8)
+    for i, group in enumerate(groups, 1):
+        ids[np.isin(small, group)] = i
+    # Row-major RLE. Low four bits hold the subject (0 = background, 1–9 = objects).
+    flat = ids.ravel()
+    edges = np.r_[0, np.flatnonzero(flat[1:] != flat[:-1]) + 1, flat.size]
+    runs = np.diff(edges) * 16 + flat[edges[:-1]]
+    return {"width": size[0], "height": size[1], "runs": runs.tolist()}
+
+
 def build(args):
     start = time.monotonic()
     out = args.output
@@ -67,6 +83,7 @@ def build(args):
         "aspect": w / h,
         "fov": float(np.rad2deg(2 * np.arctan(h / (2 * focal)))),
         "subjects": [],
+        "silhouettes": source_silhouettes(labels, groups),
     }
     objects = []
     for i, (group, row) in enumerate(zip(groups, views)):
@@ -126,7 +143,7 @@ def build(args):
     data["triangles"] = sum(len(s.faces) for s in scene.geometry.values())
     (out / "scene.glb").write_bytes(scene.export(file_type="glb", include_normals=True))
     data["seconds"] = time.monotonic() - start
-    (out / "scene.json").write_text(json.dumps(data, indent=2))
+    (out / "scene.json").write_text(json.dumps(data, separators=(",", ":")))
     print("Saved", data["triangles"], data["seconds"])
 
 

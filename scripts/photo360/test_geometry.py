@@ -4,6 +4,7 @@ import unittest
 
 import cv2 as cv
 import numpy as np
+from build import source_silhouettes
 from pose import transform
 from regions import cluster, spatially_separate, subjects
 from texture import cast
@@ -31,6 +32,18 @@ def grid(rows):
 
 
 class GeometryTest(unittest.TestCase):
+    def test_source_silhouettes_follow_group_order_and_bound_the_edit_raster(self):
+        labels = np.array([[8, 0, 7], [7, 4, 5]], np.int32)
+        mask = source_silhouettes(labels, [[8, 4], [7]])
+        # The middle run crosses the row boundary, and ungrouped labels stay background.
+        self.assertEqual(mask, {"width": 3, "height": 2, "runs": [17, 16, 34, 17, 16]})
+        large = np.repeat(np.repeat(labels, 400, axis=0), 400, axis=1)
+        mask = source_silhouettes(large, [[8, 4], [7]])
+        self.assertEqual((mask["width"], mask["height"]), (704, 469))
+        runs = np.array(mask["runs"])
+        ids = np.repeat(runs % 16, runs // 16).reshape(469, 704)
+        np.testing.assert_array_equal(ids[[100, 350]][:, [100, 350, 600]], [[1, 0, 2], [2, 1, 0]])
+
     def test_end_views_change_depth_and_retain_closed_surfaces(self):
         shapes = []
         for row in split_grid(grid([22, 54]), 2):
