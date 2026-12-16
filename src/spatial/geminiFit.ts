@@ -94,6 +94,75 @@ export function scores(raster: PhotoRaster, target: Uint8Array) {
   return raster.objects.map((_, j) => hits[j + 1] / Math.max(1, area[j + 1]))
 }
 
+// A 2D silhouette shift can shear a hidden surface that happens to lie on
+// the same ray. Extend the *displacement* harmonically along the remeshed
+// surface, keeping visible vertices, contact points and rigid parts fixed.
+// Adjacent pixels across an occlusion need not be neighbors in this graph.
+function relaxHidden(
+  scene: Reconstruction,
+  index: number,
+  rest: SurfaceMesh,
+  fitted: SurfaceMesh,
+  weights: Float32Array,
+  raster: PhotoRaster,
+) {
+  const count = weights.length
+  const object = scene.objects[index]
+  const { width, height, depth, ids } = raster
+  const projected = projector(scene.original, scene.aspect).coordinates(fitted, object.origin)
+  const delta = new Float32Array(count * 3)
+  const hidden: number[] = []
+  for (let i = 0; i < count; i++) {
+    const j = i * 3
+    for (let k = j; k < j + 3; k++) delta[k] = fitted.xyz[k] - rest.xyz[k]
+    if (weights[i] < 0.06 || rest.xyz[j + 1] < object.height * 0.025) continue
+    const z = projected[j + 2]
+    const x = Math.floor(((1 + projected[j] / z) * width) / 2)
+    const y = Math.floor(((1 - projected[j + 1] / z) * height) / 2)
+    if (z > 0 && x >= 0 && x < width && y >= 0 && y < height) {
+      const pixel = y * width + x
+      if (ids[pixel] === index + 1 && z - depth[pixel] < 0.015 * object.height) continue
+    }
+    hidden.push(i)
+  }
+  if (!hidden.length) return
+
+  // Surface nets produces consistently wound triangles for the closed volume
+  // first. Each directed edge contributes one neighbor. The appended rigid
+  // geometry has separate indices and never participates in relaxation.
+  const edges = rest.indices
+  const degree = new Uint32Array(count)
+  const offsets = new Uint32Array(count + 1)
+  for (let k = 0; k < edges.length && edges[k] < count; k++) degree[edges[k]]++
+  for (let i = 0; i < count; i++) offsets[i + 1] = offsets[i] + degree[i]
+  const neighbors = new Uint32Array(offsets[count])
+  for (let k = 0; k < neighbors.length; k++) {
+    const i = edges[k]
+    neighbors[offsets[i] + --degree[i]] = 3 * edges[k % 3 === 2 ? k - 2 : k + 1]
+  }
+  // Bound the diffusion radius to roughly sqrt(290) edges. Distant hidden
+  // patches retain their coarse alignment when no closer anchor exists.
+  for (let pass = 0; pass < 290; pass++) {
+    for (const i of hidden) {
+      let x = 0,
+        y = 0,
+        z = 0
+      for (let k = offsets[i]; k < offsets[i + 1]; k++) {
+        const j = neighbors[k]
+        x += delta[j]
+        y += delta[j + 1]
+        z += delta[j + 2]
+      }
+      const scale = 1 / Math.max(1, offsets[i + 1] - offsets[i])
+      delta[3 * i] = x * scale
+      delta[3 * i + 1] = y * scale
+      delta[3 * i + 2] = z * scale
+    }
+  }
+  for (const i of hidden)
+    for (let k = i * 3; k < i * 3 + 3; k++) fitted.xyz[k] = rest.xyz[k] + delta[k]
+}
+
 export function fitInstances(
   scene: Reconstruction,
   base: SurfaceMesh[],
@@ -153,8 +222,13 @@ export function fitInstances(
       next = scores(trial, target)
     current = proposal.map((mesh, i) => {
       if (mesh === current[i] || next[i] <= previous[i] + 0.00025) return current[i]
-
       return mesh
+    })
+    raster = visibility(scene, positions, scene.original, w, h, current)
+  }
+  if (current !== base) {
+    current.forEach((mesh, i) => {
+      if (mesh !== base[i]) relaxHidden(scene, i, base[i], mesh, weights[i], raster)
     })
     raster = visibility(scene, positions, scene.original, w, h, current)
   }
