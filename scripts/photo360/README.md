@@ -1,6 +1,6 @@
 # Single-photo volume experiment
 
-**3D walk** reconstructs a scene from one flattened photo. It runs in the editor's private local mode. No sample project, saved layer masks, calibrated camera, geodata or model weights are required. Gemini generates the visual predictions. Python builds the geometry locally. The existing Spatial edit workflow stays available.
+In private local mode, **Spatial edit** reconstructs a 360° mesh from one flattened photo. Gemini generates visual predictions and Python builds the geometry locally. The editor imports the resulting GLB as editable subjects and a fixed environment. The original spatial workflow remains available under **Scene**.
 
 ## Run in Image Canvas
 
@@ -13,17 +13,33 @@ python3.12 -m venv ../canvas-walk-env
 PHOTO360_PYTHON="$PWD/../canvas-walk-env/bin/python" npm run dev:local
 ```
 
-Set `GEMINI_API_KEY` in the ignored `.env.local` file for new predictions. You can also save the absolute `PHOTO360_PYTHON` path and an optional `PHOTO360_CACHE` path outside the repository in `.env.private.local`. Restart the server after changing them. Use this mode only on a trusted device over loopback. Keep the environment files private. Ordinary development, static, Sites and portable builds omit the walk action.
+Set `GEMINI_API_KEY` in the ignored `.env.local` file for new predictions. You can also save the absolute `PHOTO360_PYTHON` path and an optional `PHOTO360_CACHE` path outside the repository in `.env.private.local`. Restart the server after changing them. Use this mode only on a trusted device over loopback. Keep the environment files private. Ordinary development, static, Sites and portable builds use the standard scene.
 
-1. Import an image or open a project. Click **3D walk** in the top toolbar. On narrow screens look for the footprints icon. Only the visible composite goes to this pipeline. It does not import editable layers or a saved spatial layout.
-2. The browser checks for a cached result using the SHA-256 digest of the flattened JPEG. A completed scene opens immediately. If all predictions are saved, choose **Build locally**. Otherwise review the missing steps before choosing **Continue with Gemini**. A fresh checkout contains no predictions, including for the bundled sample.
-3. Use **Inside** to enter the scene, **Orbit** to turn around the group and **Geometry** to inspect bare surfaces. **GLB** exports the mesh. **Rebuild locally** reruns the native solver with zero remote requests. **Back to canvas** leaves the image and edit history intact. Walkthroughs are separate from layered ZIP exports.
+1. Import a photo or choose **Try sample**, then open **Spatial edit**. Only the visible composite goes to the mesh pipeline. Saved layer masks and the prepared Shanghai layout are independent of this reconstruction.
+2. The browser checks the SHA-256 digest of the flattened JPEG. A cached scene opens directly. If all predictions are present, the server can rebuild it locally. Otherwise, check the number of paid requests shown before clicking **Build 360° mesh**. A fresh checkout contains no predictions, including for the bundled sample.
+3. Drag an object to move it. Use the arrow keys to adjust its placement, Backspace to remove it and the history controls to undo or redo edits. The photo camera stays locked as you explore. **Reframe → Use 3D view → Set frame** applies your current viewpoint to the photo camera.
+4. **Export GLB** saves the current object placements. Removed subjects disappear from the scene graph but their mesh data stays in the file. The export excludes the photo camera edit. The cache keeps the original build. Layered ZIP exports do not contain meshes.
+5. **Scene → Rebuild locally** runs the native solver without remote requests. **Scene → Standard scene** returns to the original workflow, including the bundled 20-object Shanghai scene. Undo pending edits before switching.
+
+| Spatial edit control | Effect |
+| --- | --- |
+| Step inside or X | Move to a standing viewpoint among the subjects. |
+| Walk or V | Enter first person at the current position. Drag to look, use WASD to move, Q/E to change height and Shift to move faster. |
+| Orbit or O | Return to editing. Drag empty space to orbit and scroll to zoom. |
+| Viewpoint | Orbit the whole group or the selected subject at a preset angle. |
+| Isolate or I | Hide or restore the rest of the scene in the workspace. |
+| 1 through 5 | Texture, geometry, wireframe, normals and depth. |
+| Space, R | Hold to compare the original photo or press R to reset the workspace camera. |
 
 ### Cost and storage
 
+Private Spatial edit uses the server key without a key or billing dialog. Starting an uncached build and choosing **Done & render** are paid actions. The latter runs the existing image rendering pipeline using the edited scene and photo camera. **Review render** adds a paid check. Exploring a cached mesh, changing the framing and exporting GLB files require no Google requests.
+
 Each approved build makes at most one high-reasoning Gemini request per missing step, in order. It estimates object outlines, generates four angles per group in a single sheet, estimates surface normals and generates a surrounding panorama. The two maps use 2K output and the other two images use 4K. The server sends a metadata-stripped JPEG and, only for the subject sheet, cutouts derived from the image. No API key goes into the browser or the Python worker. Generation stops on error. Stopping a build cancels local work and future requests. Google may charge for a request already sent.
 
-The separate disk cache defaults to `~/.cache/image-canvas/photo360/v1/<digest>/`. It holds the working photo, completed predictions, intermediate images and the scene in plain files. Limit access to the cache directory. It persists across restarts and **Start fresh**. To clear a walk, stop the server and remove its digest folder. A different browser encoder, crop or edit can yield a new digest. Pay attention to the request count before approving a build. A local rebuild cannot switch to paid generation if files disappear.
+The separate disk cache defaults to `~/.cache/image-canvas/photo360/v1/<digest>/`. It holds the working photo, completed predictions, intermediate images and the scene in plain files. Limit access to the cache directory. It persists across restarts and **Start fresh**. To clear a scene, stop the server and remove its digest folder. A different browser encoder, crop or edit can yield a new digest. Pay attention to the request count before starting a build. A local rebuild cannot switch to paid generation if files disappear.
+
+The local server serves only `scene.json` and `scene.glb` through a temporary same-origin path. New builds include compact subject masks from the original instance prediction. Spatial edit uses these masks alongside mesh projections to cover the source and destination of moved subjects. Older meshes still open with projected coverage alone. Choose **Rebuild locally** to add the masks when the four predictions are still cached.
 
 To run the native tests without an API key, use the same virtual environment.
 

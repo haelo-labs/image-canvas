@@ -20,7 +20,7 @@ npm run preview
 
 ## Request and data flow
 
-The optional [3D walk](../scripts/photo360/README.md) in private loopback mode has a separate local disk cache. It stores photos, Gemini predictions and GLB files outside the repository. **Start fresh** only clears the editor project and browser recovery. Walk generation uses the server key and the Gemini Interactions endpoint after explicit confirmation. Cached viewing and native rebuilds require no Google requests.
+In private loopback mode, [360° meshes in Spatial edit](../scripts/photo360/README.md) use a separate disk cache for photos, Gemini predictions and GLB files outside the repository. **Start fresh** only clears the editor project and browser recovery. The server checks the photo digest before opening a scene. Cached viewing and local rebuilds make no Google requests. Private Spatial edit uses the configured server key and shows the build choices inline. Starting an uncached build or clicking **Done & render** sends billable requests immediately, without a key or confirmation dialog. Public builds retain the visitor key flow.
 
 | Destination | Data and lifetime |
 | --- | --- |

@@ -1,7 +1,7 @@
 const endpoint = '/api/photo360/'
 const stages = ['instances', 'views', 'normals', 'world'] as const
 type Prediction = typeof stages[number]
-export type WalkPlan = { missing: Prediction[]; viewer?: string; configured: boolean }
+export type WalkPlan = { missing: Prediction[]; manifest?: string; configured: boolean }
 export type WalkInput = { photo: Blob; id: string }
 
 export async function captureWalk(canvas: HTMLCanvasElement): Promise<WalkInput> {
@@ -22,22 +22,30 @@ async function request(action: 'check' | 'build', input: WalkInput, signal: Abor
   })
   if (!response.ok) {
     const { error } = await response.json().catch(() => ({}))
-    throw new Error(error || 'The local walkthrough server is unavailable.')
+    throw new Error(error || 'The local mesh server is unavailable.')
   }
   return response
 }
 
-function viewer(path: unknown) {
-  if (typeof path !== 'string' || !/^\/api\/photo360\/view\/[\da-f-]{36}\/index\.html$/.test(path))
-    throw new Error('The saved walkthrough is unavailable.')
+function manifest(path: unknown) {
+  if (typeof path !== 'string' || !/^\/api\/photo360\/view\/[\da-f-]{36}\/scene\.json$/.test(path))
+    throw new Error('The saved 360° scene is unavailable.')
   return path
+}
+
+export async function sceneAsset(path: string, name: 'scene.json' | 'scene.glb', signal: AbortSignal) {
+  signal.throwIfAborted()
+  const response = await fetch(manifest(path).replace('scene.json', name),
+    { signal, mode: 'same-origin', redirect: 'error', cache: 'no-store' })
+  if (!response.ok) throw new Error('Reopen Spatial edit to reload the cached mesh.')
+  return response
 }
 
 export async function checkWalk(input: WalkInput, signal: AbortSignal): Promise<WalkPlan> {
   const plan = await (await request('check', input, signal)).json()
   if (!Array.isArray(plan.missing) || !plan.missing.every((task: Prediction) => stages.includes(task)))
     throw new Error('Couldn’t check the saved steps.')
-  if (plan.viewer) viewer(plan.viewer)
+  if (plan.manifest) manifest(plan.manifest)
   return plan
 }
 
@@ -56,7 +64,7 @@ export async function buildWalk(input: WalkInput, missing: WalkPlan['missing'], 
       for (const line of lines) {
         const event = JSON.parse(line)
         if (event.error) throw new Error(event.error)
-        if (event.viewer) return viewer(event.viewer)
+        if (event.manifest) return manifest(event.manifest)
         if (event.progress) progress(event.progress)
       }
     }

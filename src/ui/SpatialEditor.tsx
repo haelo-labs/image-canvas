@@ -5,6 +5,10 @@ import {
   Camera,
   Check,
   ChevronDown,
+  Download,
+  Eye,
+  Footprints,
+  Focus,
   Frame,
   Hand,
   LockKeyhole,
@@ -17,6 +21,8 @@ import {
   X,
 } from 'lucide-react'
 import type { Change } from '../ai/edit.ts'
+import { localServer } from '../ai/client.ts'
+import { download } from '../document/export.ts'
 import type { ImageDocument } from '../document/model.ts'
 import { DiscardDialog } from './DiscardDialog.tsx'
 import { SpatialInspection } from './SpatialInspection.tsx'
@@ -30,7 +36,9 @@ import {
   type Position,
   type Reconstruction,
 } from '../spatial/model.ts'
-import { prepared, reviewOutcome } from '../spatial/cache.ts'
+import { chooseReview, prepared, reviewOutcome } from '../spatial/cache.ts'
+import { buildWalk, captureWalk, checkWalk, type WalkPlan } from '../spatial/walk.ts'
+import type { VolumeScene } from '../spatial/volumeScene.ts'
 import { settle } from '../spatial/support.ts'
 import { lens } from '../spatial/lens.ts'
 import { analyze, analyzed, renderSpatial } from '../spatial/render.ts'
@@ -39,6 +47,7 @@ import type { mountScene, createStudio } from '../spatial/viewport.ts'
 import './spatial.css'
 
 type Props = {
+  native: boolean
   doc: ImageDocument
   source: HTMLCanvasElement
   close: () => void
@@ -52,14 +61,32 @@ type Snapshot = { positions: Placements; framing: Framing | null }
 type History = { past: Snapshot[]; present: Snapshot; future: Snapshot[] }
 const message = (e: unknown) => (e instanceof Error ? e.message : 'Couldn’t open the 3D scene.')
 
-export function SpatialEditor({ doc, source, close, apply, confirmRender }: Props) {
+type Entry = { kind: 'open' | 'standard' | 'choose' } | { kind: 'build'; missing: WalkPlan['missing'] }
+
+export function SpatialEditor(props: Props) {
+  const [request, setRequest] = useState<{ entry: Entry; serial: number }>({ entry: { kind: 'open' }, serial: 0 })
+  return <Workspace key={request.serial} {...props} entry={request.entry}
+    reopen={entry => setRequest({ entry, serial: request.serial + 1 })} />
+}
+
+function Workspace({ doc, source, close, apply, confirmRender, native, entry, reopen }: Props & {
+  entry: Entry; reopen: (request: Entry) => void
+}) {
   const dialog = useRef<HTMLDialogElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const preview = useRef<HTMLCanvasElement>(null)
   const view = useRef<ReturnType<typeof mountScene> | null>(null)
   const [model, setModel] = useState<Reconstruction>()
-  const [attempt, setAttempt] = useState(0)
+  const [quote, setQuote] = useState<WalkPlan>()
+  const [volume, setVolume] = useState<string>()
+  const [walking, setWalking] = useState(false)
+  const [solo, setSolo] = useState(false)
+  const [compare, setCompare] = useState(false)
+  const [exporting, setExporting] = useState(false)
+  const [reviewAI, setReviewAI] = useState(false)
+  const lifetime = useRef<AbortController | null>(null)
   const [analysisStatus, setAnalysisStatus] = useState('')
+  const [loadingPreview, setLoadingPreview] = useState(false)
   const [selected, select] = useState(-1)
   const [pan, setPan] = useState(false)
   const [inspect, setInspect] = useState(false)
@@ -86,8 +113,51 @@ export function SpatialEditor({ doc, source, close, apply, confirmRender }: Prop
     inconclusive: 'Initial 3D kept',
     unavailable: 'Review unavailable',
   }[review]
-  const changed = !!framing || !!(model && changes(model, positions).length)
-  useUnloadWarning(changed || composing || (!model && !error && !prepared(doc)))
+  const changed = !!framing || !!model?.objects.some(({ origin }, i) => {
+    const p = positions[i]
+    return !p || Math.hypot(p.x - origin.x, p.y - origin.y, p.z - origin.z) >= 0.001
+  })
+  const standardReady = prepared(doc) || analyzed(doc)
+  const canRender = !native || localServer()
+  useUnloadWarning(changed || composing || (!model && !quote && !error && !standardReady))
+
+  function navigate(tool: 'walk' | 'pan' | 'orbit') {
+    setPan(tool === 'pan')
+    setWalking(tool === 'walk')
+    canvas.current?.focus({ preventScroll: true })
+  }
+  function inside() {
+    setSolo(false)
+    select(-1)
+    navigate('walk')
+    view.current?.inside()
+  }
+  function snap(value: string) {
+    navigate('orbit')
+    view.current?.snap(value === 'above' ? value : Number(value))
+  }
+  function toggleIsolation() {
+    if (!subject) return
+    if (!solo) snap('0')
+    setSolo(!solo)
+  }
+  function reset() {
+    setSolo(false)
+    navigate('orbit')
+    view.current?.reset()
+  }
+  async function saveGLB() {
+    const signal = lifetime.current?.signal
+    if (!volume || !model || !signal || exporting) return
+    setExporting(true)
+    try {
+      const { editedGLB } = await import('../spatial/walkExport.ts')
+      const blob = await editedGLB(volume, model, positions, signal)
+      if (!signal.aborted) download(blob, doc.name.replace(/\.[^.]+$/, '') + '.glb')
+    } catch (e) {
+      if (!signal.aborted) setError(message(e))
+    } finally { setExporting(false) }
+  }
 
   function update(edit: (current: Snapshot) => Snapshot) {
     setError('')
@@ -131,7 +201,7 @@ export function SpatialEditor({ doc, source, close, apply, confirmRender }: Prop
     return () => el.close()
   }, [])
   useEffect(() => {
-    const job = new AbortController()
+    const job = lifetime.current = new AbortController()
     canvas.current?.addEventListener(
       'webglcontextlost',
       (e) => {
@@ -141,24 +211,52 @@ export function SpatialEditor({ doc, source, close, apply, confirmRender }: Prop
       { signal: job.signal },
     )
     let renderer: ReturnType<typeof createStudio> | undefined
+    let imported: VolumeScene | undefined
     let finishLoading: (() => void) | undefined
     async function open() {
       const { createStudio, mountScene, loadingScene } = await import('../spatial/viewport.ts')
       job.signal.throwIfAborted()
       // Verify a usable 3D context before paying for scene analysis.
       renderer = createStudio(canvas.current!)
-      if (!prepared(doc) && !analyzed(doc)) finishLoading = loadingScene(renderer)
-      const data = await analyze(doc, source, job.signal, setAnalysisStatus).finally(() => {
-        finishLoading?.()
-        finishLoading = undefined
-      })
+      if (native && entry.kind !== 'standard') {
+        setAnalysisStatus('Checking saved 360° meshes…')
+        const input = await captureWalk(source)
+        const plan = await checkWalk(input, job.signal)
+        job.signal.throwIfAborted()
+        if (entry.kind === 'choose' || (entry.kind === 'open' && !plan.manifest && plan.missing.length)) {
+          setQuote(plan)
+          return
+        }
+        let url = entry.kind === 'build' ? undefined : plan.manifest
+        if (!url) {
+          finishLoading = loadingScene(renderer)
+          setLoadingPreview(true)
+          // A local rebuild always sends an empty paid-stage list. The server
+          // also rejects a stale request if any of the cached files changed.
+          const stages = entry.kind === 'build' ? entry.missing : []
+          url = await buildWalk(input, stages, job.signal, setAnalysisStatus)
+        }
+        setAnalysisStatus('Opening the editable meshes…')
+        const { loadVolumeScene } = await import('../spatial/volumeScene.ts')
+        imported = await loadVolumeScene(url, job.signal)
+        setVolume(url)
+      } else if (!prepared(doc) && !analyzed(doc)) {
+        if (native && !localServer()) throw new Error('Set GEMINI_API_KEY on the private server to build a new scene.')
+        finishLoading = loadingScene(renderer)
+        setLoadingPreview(true)
+      }
+      const data = imported?.data ?? await analyze(doc, source, job.signal, setAnalysisStatus)
       job.signal.throwIfAborted()
-      view.current = mountScene(renderer, data, preview.current!, select, (i,p,free) => place(i,p,free,data), setAngle, source)
+      finishLoading?.()
+      finishLoading = undefined
+      view.current = mountScene(renderer, data, preview.current!, select, (i,p,free) => place(i,p,free,data), setAngle, source, true, imported)
       setHistory({ past: [], present: { positions: data.objects.map((s) => s.origin), framing: null }, future: [] })
       setModel(data)
-      canvas.current?.focus({ preventScroll: true })
     }
     void open().catch((e) => {
+      finishLoading?.()
+      finishLoading = undefined
+      imported?.dispose()
       if (!job.signal.aborted) setError(message(e))
     })
     return () => {
@@ -169,18 +267,31 @@ export function SpatialEditor({ doc, source, close, apply, confirmRender }: Prop
       view.current = null
       renderer?.dispose()
     }
-  }, [doc, source, attempt])
+  }, [doc, source, native, entry])
+  useLayoutEffect(() => {
+    if (model) canvas.current?.focus({ preventScroll: true })
+  }, [model])
   useLayoutEffect(() => view.current?.setPositions(positions), [positions])
   useLayoutEffect(() => view.current?.highlight(selected), [selected])
   useLayoutEffect(() => view.current?.setPan(pan), [pan])
+  useLayoutEffect(() => view.current?.setWalking(walking), [walking])
   useLayoutEffect(() => {
-    view.current?.freeze(rendering || inspect || composing || confirmExit)
-  }, [rendering, inspect, composing, confirmExit])
+    if (!subject && solo) setSolo(false)
+    view.current?.isolate(solo && !!subject)
+  }, [solo, subject])
+  useLayoutEffect(() => {
+    view.current?.freeze(rendering || inspect || composing || confirmExit || compare)
+  }, [rendering, inspect, composing, confirmExit, compare])
   useLayoutEffect(() => {
     view.current?.compose(composing)
     view.current?.setFraming(framing)
     if (composing) preview.current?.focus({ preventScroll: true })
   }, [framing, composing])
+  useEffect(() => {
+    const release = () => setCompare(false)
+    window.addEventListener('blur', release)
+    return () => window.removeEventListener('blur', release)
+  }, [])
 
   function undo(redo = false) {
     if (rendering || inspect || composing || confirmExit) return
@@ -207,6 +318,21 @@ export function SpatialEditor({ doc, source, close, apply, confirmRender }: Prop
       )
       return
     }
+    if (volume && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (e.code === 'Space' && e.target === canvas.current) {
+        e.preventDefault()
+        setCompare(true)
+        return
+      }
+      if (compare) return
+      if (!e.repeat) {
+        if (e.code === 'KeyX' && remaining) return inside()
+        if (e.code === 'KeyV') return navigate('walk')
+        if (e.code === 'KeyO') return navigate('orbit')
+        if (e.code === 'KeyR') return reset()
+        if (e.code === 'KeyI') return toggleIsolation()
+      }
+    }
     if (e.key === 'Backspace' || e.key === 'Delete') {
       e.preventDefault()
       if (!e.repeat && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey) removeSubject()
@@ -219,17 +345,21 @@ export function SpatialEditor({ doc, source, close, apply, confirmRender }: Prop
     if (!subject || !model || !e.key.startsWith('Arrow')) return
     e.preventDefault()
     const p = positions[selected]!
-    const frame = framing ?? model.original
+    // Keep arrow directions relative to the workspace even from behind.
+    // Placement constraints still use the locked photo camera.
+    const locked = framing ?? model.original
+    const frame = volume && view.current ? view.current.workspaceFrame() : locked
     const step = (Math.max(0.3, lens(frame, model.aspect).depthAt(p)) / frame.focal) * (e.shiftKey ? 0.05 : 0.01)
     const azimuth = Math.atan2(frame.eye.x-frame.target.x, frame.eye.z-frame.target.z)
     const right = e.key === 'ArrowRight' ? step : e.key === 'ArrowLeft' ? -step : 0
     const back = e.key === 'ArrowDown' ? step : e.key === 'ArrowUp' ? -step : 0
     const x = p.x + right*Math.cos(azimuth) + back*Math.sin(azimuth)
     const z = p.z - right*Math.sin(azimuth) + back*Math.cos(azimuth)
-    place(selected, constrain(model, subject, { x, y: p.y, z }, p, frame), e.altKey)
+    place(selected, constrain(model, subject, { x, y: p.y, z }, p, locked), e.altKey)
   }
   async function render() {
     if (!model || !view.current || !changed || composing || inspect || rendering) return
+    if (native) chooseReview(doc, 'render', reviewAI)
     if (!await confirmRender(direct)) return
     setError('')
     const edits = changes(model, positions)
@@ -258,12 +388,14 @@ export function SpatialEditor({ doc, source, close, apply, confirmRender }: Prop
   return (
     <dialog
       ref={dialog}
-      className="studio"
+      className={'studio' + (volume ? ' studio-volume' : '')}
       aria-label="Spatial edit"
       onKeyDown={key}
+      onKeyUp={e => { if (e.code === 'Space') setCompare(false) }}
       onCancel={(e) => {
         e.preventDefault()
-        if (composing) endFrame(false)
+        if (compare) setCompare(false)
+        else if (composing) endFrame(false)
         else if (inspect) setInspect(false)
         else requestClose()
       }}
@@ -274,8 +406,9 @@ export function SpatialEditor({ doc, source, close, apply, confirmRender }: Prop
         tabIndex={0}
         role="application"
         aria-label="3D scene"
-        style={{ visibility: error && !model ? 'hidden' : 'visible' }}
+        style={{ visibility: model || (loadingPreview && !error) ? 'visible' : 'hidden' }}
       />
+      {compare && <SourcePhoto source={source} />}
       {composing ? (
         <div className="studio-top studio-framing">
           <button className="studio-back" onClick={() => endFrame(false)}>
@@ -303,43 +436,48 @@ export function SpatialEditor({ doc, source, close, apply, confirmRender }: Prop
             <Box size={18} /> Spatial edit{' '}
             <span
               title={
+                volume ? 'Editable meshes · Hidden surfaces are estimated' :
                 prepared(doc) ? 'Prepared sample · Explore without Gemini' : model &&
                 (model.depthSource === 'map'
                   ? 'Scene layout refined with a depth map'
                   : 'Using scene layout only. No usable depth map was returned.')
               }
             >
-              {prepared(doc) ? 'Prepared sample' : reviewLabel ?? 'Estimated 3D'}
+              {volume ? '360° mesh' : native && !model ? '' : prepared(doc) ? 'Prepared sample' : reviewLabel ?? 'Estimated 3D'}
             </span>
           </div>
           <button
             className="studio-done"
-            disabled={!changed || inspect}
+            disabled={!changed || inspect || !canRender || rendering}
             onClick={render}
-            title={changed ? 'Render with Gemini · Billed by Google' : 'Move or remove an object, or reframe the photo'}
+            title={!canRender ? 'Set GEMINI_API_KEY on the private server to render' : changed ?
+              'Render with Gemini · Billed by Google' : 'Move or remove an object, or reframe the photo'}
           >
             <Check size={16} /> {direct ? 'Render from 3D' : 'Done & render'}
+            {native && changed && <small>Gemini</small>}
           </button>
         </div>
       )}
-      {!model && (
+      {quote && <SceneChoice source={source} plan={quote} standardReady={standardReady}
+        build={() => reopen(quote.manifest ? { kind: 'open' } : { kind: 'build', missing: quote.missing })}
+        standard={review => {
+          chooseReview(doc, 'layout', review)
+          reopen({ kind: 'standard' })
+        }} />}
+      {!model && !quote && (
         <div className="studio-state" role={error ? 'alert' : 'status'}>
           {error ? (
             <>
               {error}
-              <button
-                onClick={() => {
-                  setError('')
-                  setAnalysisStatus('')
-                  setAttempt((a) => a + 1)
-                }}
-              >
-                {prepared(doc) ? 'Retry' : 'Retry with Gemini'}
+              <button onClick={() => reopen({ kind: 'open' })}>
+                {native ? 'Check saved results' : prepared(doc) ? 'Retry' : 'Retry with Gemini'}
               </button>
+              {native && standardReady && <button onClick={() => reopen({ kind: 'standard' })}>Open standard scene</button>}
             </>
           ) : (
             <>
-              {prepared(doc) ? 'Opening the prepared scene…' : <>Building your 3D scene
+              {native && entry.kind !== 'standard' ? analysisStatus || 'Opening Spatial edit…' :
+                prepared(doc) ? 'Opening the prepared scene…' : <>Building your 3D scene
               <small>{analysisStatus || 'Estimating shapes and depth from your picture…'}</small></>}
               <button onClick={close}>Cancel</button>
             </>
@@ -347,7 +485,47 @@ export function SpatialEditor({ doc, source, close, apply, confirmRender }: Prop
         </div>
       )}
       {model && view.current && (
-        <SpatialInspection view={view.current} hidden={inspect || composing || rendering} />
+        <SpatialInspection view={view.current} volume={!!volume} hidden={inspect || composing || rendering || compare}>
+          {volume && <>
+            <label className="studio-pick" title="Move around the scene or the selected object">
+              <Orbit size={15} />Viewpoint<ChevronDown size={14} />
+              <select aria-label="Viewpoint" value="" onChange={e => snap(e.target.value)}>
+                <option disabled value="">Viewpoint</option>
+                {[0, 45, 90, 180, 270].map(angle => <option value={angle} key={angle}>{angle}°</option>)}
+                <option value="above">Above</option>
+              </select>
+            </label>
+            <button onClick={inside} disabled={!remaining} title="Start walking among the objects · X">
+              <Footprints size={15} />Step inside
+            </button>
+            {subject && <button aria-pressed={solo} onClick={toggleIsolation}
+              title="Isolate the selected object · I"><Focus size={15} />{solo ? 'Show scene' : 'Isolate'}</button>}
+            <button onClick={saveGLB} disabled={exporting}
+              title="Download the mesh with placements. Removed objects are hidden and their data stays embedded.">
+              <Download size={15} />{exporting ? 'Exporting…' : 'Export GLB'}
+            </button>
+          </>}
+          {native && <label className="studio-pick studio-scene-choice">
+            <Box size={15} />Scene<ChevronDown size={14} />
+            <select value="" aria-label="Scene options" onChange={e => {
+              const value = e.target.value
+              if (value === 'rebuild') reopen({ kind: 'build', missing: [] })
+              else if (value === 'standard' && standardReady) reopen({ kind: 'standard' })
+              else reopen({ kind: value === 'standard' ? 'choose' : 'open' })
+            }}>
+              <option value="" disabled>Scene options</option>
+              {volume ? <>
+                <option value="rebuild" disabled={changed}>Rebuild locally</option>
+                <option value="standard" disabled={changed}>{standardReady ? 'Standard scene' : 'Standard scene options…'}</option>
+              </> : <option value="open" disabled={changed}>360° mesh</option>}
+              {changed && <option disabled>Undo edits to switch scenes</option>}
+            </select>
+          </label>}
+          {native && changed && canRender && <label className="studio-review" title="Runs one extra paid visual check">
+            <input type="checkbox" checked={reviewAI} onChange={e => setReviewAI(e.currentTarget.checked)} />
+            Review render
+          </label>}
+        </SpatialInspection>
       )}
       <div className="studio-inset" hidden={!model}>
         <div className={composing ? 'studio-photo framing' : inspect ? 'studio-photo inspecting' : 'studio-photo'}>
@@ -388,13 +566,22 @@ export function SpatialEditor({ doc, source, close, apply, confirmRender }: Prop
             disabled={rendering}
             onClick={() => {
               select(-1)
-              setPan(false)
+              navigate('orbit')
               setComposing(true)
             }}
           >
             <Frame size={13} /> Reframe
           </button>
         )}
+        {volume && !composing && !inspect && <button className="studio-reframe" aria-label="Hold to compare source"
+          title="Hold to compare with the original · Space" onPointerDown={e => {
+            e.currentTarget.setPointerCapture(e.pointerId)
+            setCompare(true)
+          }} onLostPointerCapture={() => setCompare(false)}
+          onKeyDown={e => { if (e.code === 'Space' || e.code === 'Enter') setCompare(true) }}
+          onKeyUp={() => setCompare(false)} onBlur={() => setCompare(false)}>
+          <Eye size={14} />Source
+        </button>}
       </div>
       {model && (
         <div className="studio-bottom">
@@ -410,16 +597,20 @@ export function SpatialEditor({ doc, source, close, apply, confirmRender }: Prop
             <>
               <div className="studio-tools" role="group" aria-label="Spatial controls">
                 <button
-                  aria-pressed={!pan}
-                  onClick={() => setPan(false)}
+                  aria-pressed={!pan && !walking}
+                  onClick={() => navigate('orbit')}
                   aria-label="Orbit"
                   title="Drag empty space to orbit"
                 >
                   <Orbit size={19} />
                 </button>
-                <button aria-pressed={pan} onClick={() => setPan(true)} aria-label="Pan" title="Pan · Shift + drag">
+                <button aria-pressed={pan} onClick={() => navigate('pan')} aria-label="Pan" title="Pan · Shift + drag">
                   <Hand size={18} />
                 </button>
+                {volume && !composing && <button aria-pressed={walking} onClick={() => navigate('walk')}
+                  aria-label="Walk" title="Walk · WASD to move, Q and E for height · V">
+                  <Footprints size={18} />
+                </button>}
                 {composing ? (
                   <>
                     <i />
@@ -432,7 +623,7 @@ export function SpatialEditor({ doc, source, close, apply, confirmRender }: Prop
                   </>
                 ) : (
                   <>
-                    <button onClick={() => view.current?.reset()} aria-label="Reset view" title="Reset view">
+                    <button onClick={reset} aria-label="Reset view" title="Reset view">
                       <Scan size={18} />
                     </button>
                     <i />
@@ -444,8 +635,7 @@ export function SpatialEditor({ doc, source, close, apply, confirmRender }: Prop
                         value={selected}
                         onChange={(e) => {
                           select(Number(e.target.value))
-                          setPan(false)
-                          canvas.current?.focus({ preventScroll: true })
+                          navigate('orbit')
                         }}
                       >
                         <option value={-1}>All objects</option>
@@ -478,18 +668,27 @@ export function SpatialEditor({ doc, source, close, apply, confirmRender }: Prop
                   </>
                 )}
               </div>
+              {walking && <div className="studio-tools studio-walk-touch" role="group" aria-label="Walk controls">
+                {Object.entries({ A: '←', W: '↑', S: '↓', D: '→', Q: '−', E: '+' }).map(([code, label]) =>
+                  <button key={code} aria-label={'Walk ' + code} onPointerDown={e => {
+                    e.preventDefault()
+                    e.currentTarget.setPointerCapture(e.pointerId)
+                    view.current?.press('Key' + code, true)
+                  }} onLostPointerCapture={() => view.current?.press('Key' + code, false)}>{label}</button>)}
+              </div>}
               <div className="studio-instructions">
                 <span className="studio-keys">{composing
                   ? pan
                     ? 'Drag to pan · Scroll to zoom · Arrows rotate 1°'
                     : 'Drag to orbit · Scroll to zoom · Arrows rotate 1°'
+                  : walking ? 'Drag to look · WASD to walk · Q / E for height'
                   : pan
                     ? 'Drag to pan · Scroll to zoom'
                     : subject
                       ? 'Drag to move · ↑ ↓ change depth · Backspace to remove'
                       : 'Drag an object to move · Drag empty space to orbit'}</span>
                 <span className="studio-touch">
-                  {pan ? 'Drag to pan' : composing ? 'Drag to orbit' : subject ? 'Drag the object to move it' : 'Drag empty space to orbit'} · Pinch to zoom
+                  {walking ? 'Drag to look' : pan ? 'Drag to pan' : composing ? 'Drag to orbit' : subject ? 'Drag the object to move it' : 'Drag empty space to orbit'} · Pinch to zoom
                 </span>
                 {composing ? (
                   <span>
@@ -508,4 +707,51 @@ export function SpatialEditor({ doc, source, close, apply, confirmRender }: Prop
       {confirmExit && <DiscardDialog action="spatial" cancel={() => setConfirmExit(false)} discard={close} />}
     </dialog>
   )
+}
+
+function SourcePhoto({ source }: { source: HTMLCanvasElement }) {
+  const ref = useRef<HTMLCanvasElement>(null)
+  useLayoutEffect(() => {
+    const photo = ref.current!
+    const scale = Math.min(1, 2560 / Math.max(source.width, source.height))
+    photo.width = Math.round(source.width * scale)
+    photo.height = Math.round(source.height * scale)
+    photo.getContext('2d')!.drawImage(source, 0, 0, photo.width, photo.height)
+  }, [source])
+  return <canvas className="studio-source" ref={ref} aria-label="Original photo" />
+}
+
+// The private server already holds the key. Choose the paid operation in
+// the workspace itself. A cached mesh never enters this screen.
+function SceneChoice({ source, plan, standardReady, build, standard }: {
+  source: HTMLCanvasElement; plan: WalkPlan; standardReady: boolean
+  build: () => void; standard: (review: boolean) => void
+}) {
+  const [review, setReview] = useState(false)
+  const count = plan.manifest ? 0 : plan.missing.length
+  const estimate = plan.missing.reduce((sum, stage) =>
+    sum + (stage === 'views' || stage === 'world' ? 0.11 : 0.05), 0)
+  return <div className="studio-choice">
+    <SourcePhoto source={source} />
+    <div className="studio-choice-actions">
+      <div>
+        <button className="studio-done" disabled={!!count && !plan.configured} onClick={build}>
+          <Box size={17} />{plan.manifest ? 'Open 360° mesh' : 'Build 360° mesh'}
+        </button>
+        <button className="studio-back" disabled={!standardReady && !localServer()} onClick={() => standard(review)}>
+          Standard scene{!standardReady && ' · Gemini'}
+        </button>
+      </div>
+      {count > 0 && plan.configured && <span>
+        360° mesh · Up to {count} paid Gemini {count === 1 ? 'request' : 'requests'} · ~${estimate.toFixed(2)} for images plus input and high reasoning
+      </span>}
+      {!standardReady && plan.configured && <span>Standard scene · Gemini analysis plus a depth map (~$0.034 for the map)</span>}
+      {!standardReady && plan.configured && <label>
+        <input type="checkbox" checked={review} onChange={e => setReview(e.currentTarget.checked)} />
+        Review standard layout · One extra paid check
+      </label>}
+      {!plan.configured && <span>Set GEMINI_API_KEY in .env.local and restart the private server for new scenes.</span>}
+      {plan.configured && <small>New builds send the photo and any subject cutouts to Gemini. Meshes are saved locally.</small>}
+    </div>
+  </div>
 }

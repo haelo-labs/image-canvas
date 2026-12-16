@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown, Cpu, Layers, X } from 'lucide-react'
 import type { InspectionMode } from '../spatial/inspection.ts'
 import type { mountScene } from '../spatial/viewport.ts'
@@ -12,14 +12,29 @@ const modes = {
   normals: 'Normals',
 }
 
-export function SpatialInspection({ view, hidden }: { view: View; hidden: boolean }) {
-  const [mode, setMode] = useState<InspectionMode>('geometry')
+export function SpatialInspection({ view, hidden, volume, children }: {
+  view: View; hidden: boolean; volume: boolean; children?: ReactNode
+}) {
+  const [mode, setMode] = useState<InspectionMode>(volume ? 'texture' : 'geometry')
   const [hybrid, setHybrid] = useState(false)
   const [status, setStatus] = useState('')
   const [running, setRunning] = useState(false)
   const [stats, setStats] = useState<Awaited<ReturnType<View['refine']>>>()
   const job = useRef<AbortController | null>(null)
   useEffect(() => () => job.current?.abort(), [view])
+  useEffect(() => {
+    if (!volume || hidden) return
+    const shortcut = (e: KeyboardEvent) => {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.target instanceof HTMLSelectElement || e.repeat) return
+      const next = (['texture', 'geometry', 'wireframe', 'normals', 'depth'] as const)[Number(e.key) - 1]
+      if (next) {
+        view.setMode(next)
+        setMode(next)
+      }
+    }
+    window.addEventListener('keydown', shortcut)
+    return () => window.removeEventListener('keydown', shortcut)
+  }, [volume, view, hidden])
 
   function show(enabled: boolean) {
     view.setHybrid(enabled)
@@ -50,7 +65,8 @@ export function SpatialInspection({ view, hidden }: { view: View; hidden: boolea
     <div className="studio-display" hidden={hidden} role="group" aria-label="Workspace display">
       <label
         className="studio-pick"
-        title="Workspace display · Photo view and render guides stay in geometry mode"
+        title={volume ? 'Workspace display · 1 Texture, 2 Geometry, 3 Wireframe, 4 Normals, 5 Depth'
+          : 'Workspace display · Photo view and render guides stay in geometry mode'}
       >
         <Layers size={15} />
         {modes[mode]}
@@ -71,7 +87,8 @@ export function SpatialInspection({ view, hidden }: { view: View; hidden: boolea
           ))}
         </select>
       </label>
-      {import.meta.env.SPATIAL_DEPTH &&
+      {children}
+      {!volume && import.meta.env.SPATIAL_DEPTH &&
         (stats?.subjects ? (
           <div
             className="studio-compare"

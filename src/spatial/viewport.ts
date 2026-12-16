@@ -28,6 +28,9 @@ import { groundLevel } from './support.ts'
 import { proxy, dimensionsOf, releaseProxies } from './projection.ts'
 import { sculptScene } from './geometry.ts'
 import { inspection, type InspectionMode } from './inspection.ts'
+import type { VolumeScene } from './volumeScene.ts'
+import { volumeDisplay } from './volumeDisplay.ts'
+import { walkControls } from './walkControls.ts'
 import type { MeshAudit } from './geminiMesh.ts'
 import type { refineMeshes } from './hybrid.ts'
 import {
@@ -89,11 +92,12 @@ export function mountScene(
   reportAngle: (angle: string) => void,
   source?: HTMLCanvasElement,
   allowEdits = true,
+  volume?: VolumeScene,
 ) {
   const canvas = renderer.domElement
   const scene = new Scene()
   scene.background = new Color(0xe4e4e9)
-  const camera = new PerspectiveCamera(38, 1, 0.02, 500)
+  const camera = new PerspectiveCamera(volume ? 56 : 38, 1, volume ? 0.008 : 0.02, 500)
   const locked = photoCamera(data)
   const controls = new OrbitControls(camera, canvas)
   const finder = new OrbitControls(locked, preview)
@@ -107,8 +111,17 @@ export function mountScene(
   controls.minDistance = 0.45
   controls.maxDistance = 250
   controls.zoomToCursor = true
+  if (volume) {
+    for (const orbit of [controls, finder]) {
+      orbit.minPolarAngle = 0
+      orbit.maxPolarAngle = Math.PI
+      orbit.minDistance = 0.01
+      orbit.maxDistance = Infinity
+    }
+    scene.add(volume.environment)
+  }
   const began = performance.now()
-  const models = sculptScene(data.objects)
+  const models = volume?.models ?? sculptScene(data.objects)
   if (import.meta.env?.DEV) {
     let meshes = 0,
       triangles = 0
@@ -121,12 +134,13 @@ export function mountScene(
     console.debug('[spatial geometry]', { ms: performance.now() - began, meshes, triangles })
   }
   const groups = models.map((m) => m.group)
-  let mode: InspectionMode = 'geometry',
+  let mode: InspectionMode = volume ? 'texture' : 'geometry',
     hybrid = false
   let display: ReturnType<typeof inspection> | undefined
   let refined: ReturnType<typeof refineMeshes> | undefined
   scene.add(...groups)
-  const bounds = subjectBounds(data, groups)
+  if (volume) scene.updateMatrixWorld(true)
+  const bounds = volume ? models.reduce((box, m) => box.expandByObject(m.proxy), new Box3()) : subjectBounds(data, groups)
   const center = bounds.getCenter(new Vector3())
   const original = data.original
   let activeFrame = original
@@ -183,8 +197,12 @@ export function mountScene(
   const fill = new DirectionalLight(0xe1e7ff, 0.67)
   fill.position.set(3, 4, -3)
   scene.add(ground, grid, sun, sun.target, fill, new HemisphereLight(0xffffff, 0xaaa9ba, 1.65))
+  if (volume) grid.visible = ground.visible = false
+  const baked = volume && volumeDisplay(volume, renderer, scene)
 
   let selected = -1,
+    walking = false,
+    isolated = false,
     pan = false,
     frame = 0,
     dirty = true,
@@ -200,6 +218,7 @@ export function mountScene(
   const ray = new Raycaster()
   const controller = new AbortController()
   const options = { signal: controller.signal, capture: true }
+  const walk = volume && walkControls(camera, controls, canvas, groups, original.eye.y, invalidate)
 
   // Only an explicit camera edit changes the preview and API guide. Orbiting
   // the workspace is independent, including after a custom view is locked.
@@ -251,10 +270,13 @@ export function mountScene(
     marker.visible = grid.visible = false
     try {
       renderer.setViewport(0, 0, w, h)
-      renderer.render(scene, lens)
+      // The photo camera stays locked to the actual mesh colors. Use neutral
+      // geometry for AI guides, regardless of workspace mode and isolation.
+      if (baked) baked.draw(lens, target === preview ? 'texture' : 'geometry')
+      else renderer.render(scene, lens)
       ctx.drawImage(canvas, 0, canvas.height - h, w, h, 0, 0, w, h)
     } finally {
-      grid.visible = true
+      grid.visible = !volume
       tint?.forEach((m) => m.emissive.setHex(0x48328b))
     }
   }
@@ -276,7 +298,7 @@ export function mountScene(
       dirty = false
     }
     if (composing) return
-    if (selected >= 0 && groups[selected].visible) {
+    if (selected >= 0 && groups[selected].visible && !walking && !isolated) {
       const { width, depth } = dimensionsOf(data.objects[selected])
       marker.scale.set(Math.max(0.23, width * 0.75), Math.max(0.23, depth * 0.75), 1)
       marker.position.copy(groups[selected].position)
@@ -286,6 +308,10 @@ export function mountScene(
       marker.visible = true
     }
     renderer.setViewport(0, 0, canvas.width, canvas.height)
+    if (baked) {
+      baked.draw(camera, mode, selected, isolated)
+      return
+    }
     // Keep the editable solids and generation contract independent of the
     // inspection pass. A render guide can never pick up wireframe, local
     // geometry or projected pixels, even after a selection or a drag.
@@ -340,7 +366,7 @@ export function mountScene(
   let moving = false
   let settle: ReturnType<typeof setTimeout> | undefined
   function detail(inMotion: boolean) {
-    if (!allowEdits || moving === inMotion) return
+    if (volume || !allowEdits || moving === inMotion) return
     moving = inMotion
     for (const { proxy, full } of models) {
       if (!full) continue
@@ -356,6 +382,16 @@ export function mountScene(
     invalidate()
   }
   function reset() {
+    if (volume) {
+      camera.position.copy(original.eye)
+      camera.fov = 2 * Math.atan(0.5 / original.focal) * 180 / Math.PI
+      camera.updateProjectionMatrix()
+      // Use the photograph's eye position with a centered workspace lens.
+      controls.target.copy(center)
+      controls.update()
+      invalidate()
+      return
+    }
     // Fit the actual 3D bounding box along the initial viewing direction.
     const direction = new Vector3().copy(data.workspaceDirection ?? { x: 0.43, y: 0.36, z: 1 }).normalize()
     camera.position.copy(center).add(direction)
@@ -396,7 +432,7 @@ export function mountScene(
   function hit(e: PointerEvent) {
     aim(e)
     const result = ray.intersectObjects(
-      models.filter(({ group }) => group.visible).map(({ proxy }) => proxy),
+      models.filter(({ group }, i) => group.visible && (!isolated || selected === i)).map(({ proxy }) => proxy),
       true,
     )[0]
     if (!result) return
@@ -409,7 +445,7 @@ export function mountScene(
   }
   function down(e: PointerEvent) {
     if (frozen || drag) return e.stopImmediatePropagation()
-    if (!allowEdits || pan || !e.isPrimary || e.button !== 0 || e.shiftKey || e.ctrlKey || e.metaKey) return
+    if (walking || !allowEdits || pan || !e.isPrimary || e.button !== 0 || e.shiftKey || e.ctrlKey || e.metaKey) return
     const touch = hit(e)
     if (!touch || touch.index < 0) return
     e.stopImmediatePropagation()
@@ -429,7 +465,7 @@ export function mountScene(
     select(touch.index)
   }
   function motion(e: PointerEvent) {
-    if (frozen) return
+    if (frozen || walking) return
     if (!drag) {
       if (!e.buttons && e.pointerType !== 'touch')
         canvas.style.cursor = allowEdits && !pan && !e.shiftKey && hit(e) ? 'move' : 'grab'
@@ -445,7 +481,7 @@ export function mountScene(
     if (!drag || (e && e.pointerId !== drag.id)) return
     const { index, original, id } = drag
     drag = null
-    controls.enabled = !frozen
+    controls.enabled = !frozen && !walking
     const p = groups[index].position
     if (e?.type === 'pointerup' && p.distanceTo(original) > 0.001)
       commit(index, { x: p.x, y: p.y, z: p.z }, e.altKey)
@@ -456,6 +492,7 @@ export function mountScene(
   }
   function highlight(index: number) {
     selected = index
+    if (selected < 0) isolated = false
     models.forEach(({ materials }, i) =>
       materials.forEach((m) => m.emissive.setHex(i === selected ? 0x48328b : 0)),
     )
@@ -466,6 +503,8 @@ export function mountScene(
     const after = surface(1, 1).canvas
     detail(false)
     try {
+      // An isolated clay view may have cached only one subject's shadows.
+      if (baked) renderer.shadowMap.needsUpdate = true
       capture(after, 1280)
       if (!includeOriginal) return { after }
       // Reuse the full meshes synchronously. A separate lens keeps the saved
@@ -496,7 +535,7 @@ export function mountScene(
   const observer = new ResizeObserver(() => {
     const aspect = camera.aspect
     resize()
-    if (Math.abs(camera.aspect / aspect - 1) > 0.05) reset()
+    if (!volume && Math.abs(camera.aspect / aspect - 1) > 0.05) reset()
   })
   observer.observe(canvas)
   controls.addEventListener('change', interact)
@@ -511,6 +550,29 @@ export function mountScene(
   window.addEventListener('blur', () => release(), options)
   return {
     reset,
+    setWalking(enabled: boolean) {
+      if (!walk) return
+      release()
+      walking = enabled
+      controls.enabled = !frozen && !walking
+      walk.enable(enabled)
+      canvas.style.cursor = enabled ? 'crosshair' : 'grab'
+      invalidate()
+    },
+    inside() {
+      walk?.inside()
+      canvas.focus({ preventScroll: true })
+    },
+    snap(angle: number | 'above') {
+      walk?.snap(angle, selected)
+      canvas.focus({ preventScroll: true })
+    },
+    press(code: string, down: boolean) { walk?.press(code, down) },
+    isolate(enabled: boolean) {
+      isolated = enabled && selected >= 0
+      renderer.shadowMap.needsUpdate = true
+      invalidate()
+    },
     setMode(next: InspectionMode) {
       mode = next
       canvas.focus({ preventScroll: true })
@@ -575,6 +637,7 @@ export function mountScene(
     guides,
     highlight,
     framing,
+    workspaceFrame: () => snapshot(controls, 0.5),
     setFraming,
     nudge(horizontal: number, vertical: number) {
       if (!composing) return
@@ -617,10 +680,17 @@ export function mountScene(
     freeze(enabled: boolean) {
       frozen = enabled
       if (enabled) release()
-      controls.enabled = !enabled
+      walk?.freeze(enabled)
+      controls.enabled = !enabled && !walking
     },
     destroy() {
       controller.abort()
+      walk?.destroy()
+      baked?.dispose()
+      if (volume) {
+        scene.remove(volume.environment, ...groups)
+        volume.dispose()
+      }
       display?.dispose()
       refined?.meshes.forEach(({ mesh }) => mesh.geometry.dispose())
       clearTimeout(settle)

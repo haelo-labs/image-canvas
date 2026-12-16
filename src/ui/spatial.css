@@ -207,3 +207,82 @@ dialog.studio {
   .studio-display .studio-pick svg:first-child, .studio-display button svg { display: none }
   .studio-compare { grid-template-columns: 1fr }
 }
+
+/* The same studio controls sit above both the neutral and textured workspaces. */
+.studio-volume .studio-top:not(.studio-framing) .studio-title,
+.studio-volume .studio-instructions {
+  padding: 8px 14px; border-radius: 22px; background: #fbfbfce8; color: #24242c;
+  box-shadow: 0 2px 12px #19182619; text-shadow: none;
+}
+.studio-volume .studio-done:disabled { background: #fbfbfce8 }
+.studio-volume .studio-back { background: #fbfbfce8 }
+.studio-volume .studio-display button[aria-pressed=true] { background: #ded8ff }
+.studio-display .studio-review {
+  display: flex; padding: 6px 6px; align-items: center; gap: 4px; cursor: pointer; border-top: 1px solid #19182614;
+}
+.studio-display .studio-review input { accent-color: #6754b1 }
+.studio-done small { font-size: 11px; opacity: .8 }
+.studio-walk-touch { display: none }
+.studio-walk-touch button { touch-action: none; user-select: none }
+.studio-source {
+  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain;
+  pointer-events: none; background: #17171b; z-index: 4;
+}
+.studio-choice {
+  position: absolute; inset: 86px 5vw 25px; display: flex;
+  flex-direction: column; align-items: center; justify-content: center; gap: 22px;
+}
+.studio-choice .studio-source {
+  position: static; background: transparent; flex: 1; min-height: 0; height: auto;
+}
+.studio-choice-actions {
+  display: flex; flex-direction: column; align-items: center; text-align: center;
+  font-size: 13px; gap: 9px; color: #43424e; line-height: 1.4; max-width: 580px;
+}
+.studio-choice-actions div, .studio-choice-actions label { display: flex; gap: 8px; align-items: center; justify-content: center }
+.studio-choice-actions div { flex-wrap: wrap }
+.studio-choice-actions button { padding: 0 16px; height: 42px; border-radius: 24px; gap: 8px; font-weight: 520 }
+.studio-choice-actions small { font-size: 12px }
+.studio-choice-actions input { accent-color: #6754b1 }
+@media (pointer: coarse) {
+  .studio-walk-touch { display: flex; gap: 3px }
+}
+@media (max-width: 750px), (pointer: coarse) and (max-width: 960px) and (max-height: 540px) {
+  .studio-volume .studio-top:not(.studio-framing) { background: none }
+  .studio-volume .studio-top:not(.studio-framing) .studio-back { background: #fbfbfce8 }
+  .studio-volume .studio-title { justify-self: start }
+  .studio-volume .studio-top:not(.studio-framing) .studio-title { padding: 8px 11px; font-size: 14px }
+  .studio-volume .studio-display:not([hidden]) { max-height: calc(100dvh - 295px); overflow-y: auto }
+  .studio-volume .studio-instructions { padding: 6px 14px }
+  .studio-volume .studio-tools { max-width: 100% }
+  .studio-volume .studio-pick span { min-width: 0 }
+  .studio-done small { display: none }
+  .studio-choice { inset: 74px 12px 20px; gap: 14px }
+  .studio-choice-actions button { padding-inline: 12px; font-size: 12px }
+}
+@media (max-width: 385px) {
+  .studio-volume .studio-tools:not(.studio-walk-touch) { gap: 0; padding: 5px }
+  .studio-volume .studio-tools i { margin-inline: 1px }
+}
+/* Narrow desktop windows still have a keyboard and a precise pointer. */
+@media (max-width: 750px) and (pointer: fine) {
+  .studio-volume .studio-instructions .studio-keys { display: flex }
+  .studio-volume .studio-instructions .studio-touch { display: none }
+  .studio-volume .studio-display button, .studio-volume .studio-display .studio-pick { min-height: 34px }
+  .studio-volume .studio-reframe { height: 30px; font-size: 12px }
+  .studio-volume .studio-inset .studio-photo:not(.framing, .inspecting) canvas { max-height: 21dvh }
+}
+@media (min-width: 560px) and (max-width: 750px) and (pointer: fine) {
+  .studio-volume .studio-title span, .studio-volume .studio-done small { display: inline }
+  .studio-volume .studio-instructions { flex-direction: row; gap: 14px }
+  .studio-volume .studio-history { display: contents }
+  .studio-volume .studio-history i { display: block }
+  .studio-volume .studio-history button { color: inherit }
+  .studio-volume .studio-tools button:not(.studio-tool-label) { width: 37px; height: 37px }
+  .studio-volume .studio-tools .studio-pick { height: 37px }
+}
+@media (max-height: 540px) {
+  .studio-volume .studio-display:not([hidden]) { max-height: calc(100dvh - 165px); overflow-y: auto }
+  .studio-volume .studio-inset .studio-photo:not(.framing, .inspecting) canvas { max-height: 27dvh }
+  .studio-volume .studio-bottom:has(.studio-walk-touch) { flex-direction: row; justify-content: center }
+}

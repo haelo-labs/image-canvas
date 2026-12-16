@@ -72,7 +72,7 @@ test('360° cache checks are read-only and restricted to a matching loopback ori
   assert.equal(result.status, 200)
   assert.deepEqual(result.json().missing, stages)
   assert.equal(result.json().configured, true)
-  assert.equal(result.json().viewer, undefined)
+  assert.equal(result.json().manifest, undefined)
   for (const extra of [
     { origin: undefined }, { origin: 'http://localhost:5173' },
     { host: '127.0.0.1.invalid', origin: 'http://127.0.0.1.invalid' },
@@ -125,18 +125,18 @@ test('360° missing credentials block new calls but allow private cached viewing
   const scene = join(folder, 'scene')
   await mkdir(scene, { recursive: true })
   await writeFile(join(scene, 'scene.json'), '{}')
-  await writeFile(join(scene, 'input-preview.png'), 'preview')
-  assert.equal((await send(check)).json().viewer, undefined)
+  assert.equal((await send(check)).json().manifest, undefined)
   await writeFile(join(scene, 'scene.glb'), 'cached mesh')
   await writeFile(join(folder, 'photo.jpg'), 'private photo')
-  const { viewer } = (await send(check)).json()
-  assert.equal(typeof viewer, 'string')
-  assert(!viewer.includes(id))
-  const page = await send(viewer)
-  assert.equal(page.status, 200)
-  assert.equal(page.headers.get('x-frame-options'), 'SAMEORIGIN')
-  assert.equal(page.headers.get('referrer-policy'), 'no-referrer')
-  const base = viewer.slice(0, viewer.lastIndexOf('/') + 1)
+  const { manifest } = (await send(check)).json()
+  assert.equal(typeof manifest, 'string')
+  assert(!manifest.includes(id))
+  const metadata = await send(manifest)
+  assert.equal(metadata.status, 200)
+  assert.equal(metadata.headers.get('content-type'), 'application/json')
+  assert.deepEqual(metadata.json(), {})
+  await writeFile(join(scene, 'input-preview.png'), 'preview')
+  const base = manifest.slice(0, manifest.lastIndexOf('/') + 1)
   const mesh = base + 'scene.glb'
   const result = await send(mesh)
   assert.equal(result.status, 200)
@@ -147,7 +147,7 @@ test('360° missing credentials block new calls but allow private cached viewing
   assert((await send(mesh, { 'sec-fetch-site': 'cross-site' })).status >= 400)
   assert((await send(mesh, {}, '192.0.2.1')).status >= 400)
   assert((await send('/api/photo360/view/01234567-89ab-4def-b012-3456789abcde/scene.glb')).status >= 400)
-  for (const path of ['photo.jpg', '../photo.jpg', '%2e%2e/photo.jpg', 'unlisted.glb']) {
+  for (const path of ['index.html', 'input-preview.png', 'photo.jpg', '../photo.jpg', '%2e%2e/photo.jpg', 'unlisted.glb']) {
     const denied = await send(base + path)
     assert(denied.status >= 400)
     assert(!denied.data.includes('private photo'))

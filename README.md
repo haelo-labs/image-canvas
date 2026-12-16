@@ -21,9 +21,11 @@ npm run dev
 
 Open the local URL printed in your terminal and click **Try sample**. Drag the cyclist in the white jacket to the left, then click **Expand 14 layers**. Cancel the relighting prompt to keep your changes offline. Collapse the layers and choose **Spatial edit** to move a bike or reframe the camera. You can explore all 20 objects without an API key. Save a layered ZIP before closing the tab.
 
-## Experimental 3D walk
+## Experimental 360° meshes in Spatial edit
 
-The [private local server](scripts/photo360/README.md) adds **3D walk** beside **Spatial edit**. Open a photo, choose **3D walk** and review the missing Gemini requests. The server builds a mesh with Python and saves it locally. Press **X** to step into the scene, drag to look around and use **WASD** to move. Choose **GLB** to save the model. A new reconstruction can use four paid requests. Opening a saved walk or rebuilding from all four cached images is free.
+With the [private local server](scripts/photo360/README.md), **Spatial edit** opens a cached mesh directly. Drag subjects, undo edits, or use **Reframe** to change the photo camera. Press **X** to step inside, drag to look around and use **WASD** to walk. Press **O** to return to orbit and editing. **Scene → Standard scene** opens the original workflow.
+
+The private server uses its configured Gemini key. Opening cached meshes, navigating and exporting a GLB are free. **Build 360° mesh** can send up to four paid Gemini requests for a new photo. **Done & render** starts a paid render immediately. These actions have no extra confirmation dialog in private Spatial edit.
 
 ## Use your own Gemini API key
 

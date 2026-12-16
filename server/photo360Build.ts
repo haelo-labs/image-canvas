@@ -28,7 +28,7 @@ export function remaining(folder: string) {
 }
 
 export function complete(folder: string) {
-  return ['scene.glb', 'scene.json', 'input-preview.png'].every(file => existsSync(join(folder, 'scene', file)))
+  return ['scene.glb', 'scene.json'].every(file => existsSync(join(folder, 'scene', file)))
 }
 
 async function save(file: string, bytes: Buffer) {

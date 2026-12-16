@@ -185,7 +185,7 @@ function projectPhoto(
   }
 }
 
-function diagnostic(selected: boolean, center: Vector3, extent: Vector3) {
+export function diagnostic(selected: boolean, center: Vector3, extent: Vector3) {
   return new ShaderMaterial({
     uniforms: {
       center: { value: center },

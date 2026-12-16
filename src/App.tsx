@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type DragEvent } from 'react'
-import { Box, Brush, Eye, Footprints, RefreshCw, Layers, LoaderCircle, Scan, X, Undo2, Redo2, Check } from 'lucide-react'
+import { Box, Brush, Eye, RefreshCw, Layers, LoaderCircle, Scan, X, Undo2, Redo2, Check } from 'lucide-react'
 import { dispose, importFile, type ImportedDocument } from './document/import.ts'
 import type { ImageDocument } from './document/model.ts'
 import { createRenderer, prepare } from './canvas/renderer.ts'
@@ -17,7 +17,6 @@ import { changeText } from './document/svg.ts'
 import { Export } from './ui/Export.tsx'
 import { BrushControls, Prompt, type Mark } from './ui/Prompt.tsx'
 import { DiscardDialog } from './ui/DiscardDialog.tsx'
-import { PhotoWalk } from './ui/PhotoWalk.tsx'
 import { useUnloadWarning } from './ui/useUnloadWarning.ts'
 import { Help } from './ui/Help.tsx'
 import { LayerPicker } from './ui/LayerPicker.tsx'
@@ -33,6 +32,7 @@ import thumb from './assets/shanghai.webp'
 import sampleZip from './assets/shanghai.zip?url'
 
 const connected = () => localServer() || connection.connected()
+const privateSpatial = import.meta.env.DEV && import.meta.env.MODE === 'private'
 
 type EditorComponent = typeof import('./ui/SpatialEditor.tsx').SpatialEditor
 const accept = 'image/*,.heic,.heif,.avif,.jxl,.tif,.tiff,.svg,.zip'
@@ -187,8 +187,7 @@ export default function App() {
   const [before, setBefore] = useState(false)
   const [pendingReset, setPendingReset] = useState<'fresh' | File | null>(null)
   const [SpatialEditor, setSpatialEditor] = useState<EditorComponent>()
-  const [walk, setWalk] = useState(false)
-  const spatial = !!SpatialEditor || walk
+  const spatial = !!SpatialEditor
   const [mark, setMark] = useState<Mark>()
   const [brush, setBrush] = useState({ radius: 18, erase: false })
   const [blank, setBlank] = useState(false)
@@ -650,7 +649,6 @@ export default function App() {
     setDraft({ prompt: '', refs: [] })
     setBrush({ radius: 18, erase: false })
     setSpatialEditor(undefined)
-    setWalk(false)
     setMark(undefined)
     setBlank(false)
     setWorkspace((value) => value + 1)
@@ -794,12 +792,12 @@ export default function App() {
                 type="button"
                 className="fit spatial-entry"
                 aria-label="Spatial edit"
-                title={prepared(sessionDoc) ? 'Explore the prepared 3D sample for free' : analyzed(sessionDoc)
+                title={privateSpatial ? 'Edit the 3D scene or explore it in 360°' : prepared(sessionDoc) ? 'Explore the prepared 3D sample for free' : analyzed(sessionDoc)
                   ? 'Open the saved 3D scene' : 'Build a 3D scene with Gemini'}
                 disabled={running || busy || !!mark || !!info?.moving || !!pendingResult.current}
                 onClick={async () => {
                   if (!controller.current || active.current) return
-                  if (!prepared(sessionDoc) && !analyzed(sessionDoc)) {
+                  if (!privateSpatial && !prepared(sessionDoc) && !analyzed(sessionDoc)) {
                     if (!await approve('build a 3D scene', 'Gemini analyzes a preview and estimates depth. The 1K map costs about $0.034. Reopening this scene is free.', 'layout')) return
                   }
                   cancel()
@@ -819,19 +817,6 @@ export default function App() {
               >
                 <Box size={16} /><span>Spatial edit</span>
               </button>
-              {import.meta.env.DEV && import.meta.env.MODE === 'private' && (
-                <button type="button" className="fit spatial-entry walk-entry"
-                  aria-label="3D walk" title="Explore a 360° mesh from this photo"
-                  disabled={running || busy || !!mark || !!info?.moving || !!pendingResult.current}
-                  onClick={() => {
-                    if (!controller.current || active.current) return
-                    cancel()
-                    setPicker(null)
-                    setWalk(true)
-                  }}>
-                  <Footprints size={16} /><span>3D walk</span>
-                </button>
-              )}
               <Export doc={sessionDoc} original={session?.original} layer={layer} run={save} ready={ready} busy={running} />
             </>
           ) : (
@@ -1058,12 +1043,11 @@ export default function App() {
           discard={() => resetDocument(pendingReset)}
         />
       )}
-      {import.meta.env.DEV && import.meta.env.MODE === 'private' && walk && sessionDoc && controller.current &&
-        <PhotoWalk name={sessionDoc.name} source={controller.current.composite} close={() => setWalk(false)} />}
       {SpatialEditor && sessionDoc && controller.current && (
-        <SpatialEditor doc={sessionDoc} source={controller.current.composite}
+        <SpatialEditor doc={sessionDoc} source={controller.current.composite} native={privateSpatial}
           close={() => setSpatialEditor(undefined)}
           confirmRender={async (direct) => {
+            if (privateSpatial) return localServer()
             if (direct) return approve('render from the 3D view', 'Use the camera and edits shown in your preview. Google will receive the photo, detail crops and placement guide. This skips AI planning. The image output costs about $0.034 to $0.05.', 'render')
             return approve('render the photo', 'Gemini will use your picture, detail crops and placement guides. One 1K or 2K output costs about $0.034 to $0.05.', 'render')
           }}
