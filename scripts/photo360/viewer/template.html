@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src data: blob:; worker-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Image Canvas · Mesh inspection</title>
+  <style>
+    * { box-sizing: border-box }
+    :root {
+      color-scheme: dark;
+      --line: #38393c; --edge: #48494c; --bar: #1d1e20; --quiet: #b7bac0;
+      --code: 12px ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    body {
+      background: #101113; color: #eceef2; font: 13px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      margin: 0; height: 100vh; height: 100dvh;
+      display: grid; grid-template-rows: auto minmax(0, 1fr) auto;
+    }
+    header, footer, fieldset, .group, .touch { display: flex; align-items: center }
+    header, footer { background: var(--bar); padding: 9px 14px; gap: 12px; justify-content: space-between; flex-wrap: wrap }
+    header { border-bottom: 1px solid var(--line) }
+    footer { border-top: 1px solid var(--line); font-size: 12px; color: var(--quiet); gap: 10px 18px }
+    h1 { margin: 0; font-size: 14px; font-weight: 580; letter-spacing: -.015em }
+    fieldset { border: none; margin: 0; min-width: 0; padding: 0; gap: 10px; flex-wrap: wrap }
+    .group > * + * { margin-left: -1px }
+    button,select {
+      appearance: auto; font: inherit; color: inherit; height: 32px; border: 1px solid var(--edge);
+      background: #28292c; padding: 0 11px; border-radius: 2px; touch-action: manipulation;
+      cursor: pointer; -webkit-user-select: none; user-select: none;
+    }
+    select { padding: 0 6px }
+    .group > :not(:first-child) { border-top-left-radius: 0; border-bottom-left-radius: 0 }
+    .group > :not(:last-child) { border-top-right-radius: 0; border-bottom-right-radius: 0 }
+    button:enabled:hover, select:enabled:hover { background: #393a3d }
+    button[aria-pressed=true]:enabled, button:enabled:active {
+      background: #e4e6e9; color: #141518; border-color: #e4e6e9; position: relative; z-index: 1;
+    }
+    button:disabled,select:disabled { opacity: .46; cursor: default }
+    button:focus-visible,select:focus-visible { outline: 2px solid #90c0ff; outline-offset: 3px; z-index: 2; position: relative }
+    #subject { width: 172px; text-overflow: ellipsis }
+    #frame { min-width: 94px }
+    main { position: relative; min-width: 0; min-height: 0; display: grid; place-items: center; overflow: hidden }
+    canvas { display: block; outline: none; touch-action: none; cursor: grab; grid-area: 1 / 1 }
+    canvas:active { cursor: grabbing }
+    #original { position: absolute; width: 100%; height: 100%; object-fit: contain; background: #101113; pointer-events: none }
+    #message { position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%); text-align: center; padding: 12px; max-width: 92%; width: max-content; color: var(--quiet) }
+    #steps { gap: 0; margin-left: auto }
+    #steps button { background: transparent; padding: 0 8px; height: 26px; font: var(--code); color: #d3d5da }
+    #steps button:enabled:hover { background: #353739 }
+    #stats { font: var(--code); min-width: 100px; text-align: right }
+    .touch { display: none }
+    [hidden] { display: none !important }
+    @media (max-width: 1110px) {
+      h1 { display: none }
+      header { justify-content: center; padding: 8px }
+      footer { padding: 8px 10px }
+      .wide { display: none }
+    }
+    @media (max-width: 820px) {
+      fieldset { gap: 6px; justify-content: center }
+      button,select { font-size: 12px; padding: 0 7px }
+      #subject { width: clamp(110px,21vw,155px) }
+      #frame { min-width: 79px }
+      #stats { display: none }
+    }
+    @media (max-width: 590px) {
+      footer { justify-content: center; gap: 6px }
+      #steps { margin-left: 0 }
+      #steps button { height: 30px }
+      #hint { width: 100%; text-align: center }
+    }
+    @media (pointer: coarse) {
+      button,select { min-height: 36px }
+      #hint { display: none }
+      .touch { display: flex; gap: 3px }
+      .touch button { touch-action: none; padding: 0 12px; font-size: 16px; -webkit-touch-callout: none }
+      .touch [data-key=KeyQ] { margin-left: 8px }
+    }
+    @media (max-height: 480px) {
+      #hint, #stats { display: none }
+      header,footer { padding: 5px }
+      footer { justify-content: center }
+      #steps { margin-left: 0 }
+      .touch button { padding: 0 9px }
+    }
+  </style>
+</head>
+<body>
+<header>
+  <h1>Mesh inspection</h1>
+  <fieldset id="tools" disabled aria-label="View controls">
+    <div class="group" role="group" aria-label="Navigation">
+      <button id="walk" aria-pressed="true" aria-keyshortcuts="V" title="Drag to look around. WASD to walk. Q and E to change height.">Walk</button>
+      <button id="orbit" aria-pressed="false" aria-keyshortcuts="O" title="Rotate around a point in the scene (O)">Orbit</button>
+      <button id="inside" aria-keyshortcuts="X" title="Walk into the scene at eye height (X)">Inside</button>
+    </div>
+    <div class="group">
+      <select id="subject" aria-label="Frame a subject" title="Choose a subject here or double-click it in the scene">
+        <option value="-1">Whole scene</option>
+      </select>
+      <button id="isolate" aria-pressed="false" aria-keyshortcuts="I" disabled title="Show the selected subject alone (I)">Isolate</button>
+    </div>
+    <select id="mode" aria-label="Display mode" title="Switch display without moving the camera (1–4)">
+      <option value="texture">Texture</option>
+      <option value="clay">Geometry</option>
+      <option value="wire">Wireframe</option>
+      <option value="normals">Normals</option>
+    </select>
+    <div class="group">
+      <button id="frame" aria-keyshortcuts="F" title="Switch between the photo's field of view and full viewport (F)">Expand</button>
+      <button id="compare" aria-pressed="false" aria-keyshortcuts="Space" title="Toggle the original photo or hold Space to compare">Source</button>
+      <button id="home" aria-keyshortcuts="R" title="Return to the photo camera (R)">Reset</button>
+    </div>
+  </fieldset>
+</header>
+<main>
+  <canvas tabindex="0" aria-label="3D scene, drag to look or orbit"></canvas>
+  <img id="original" hidden alt="Original source photograph">
+  <div id="message" role="status">Decoding the local mesh…</div>
+</main>
+<footer>
+  <span id="hint"></span>
+  <div class="touch" role="group" aria-label="Move camera">
+    <button data-key="KeyA" aria-label="Move left">←</button>
+    <button data-key="KeyW" aria-label="Move forward">↑</button>
+    <button data-key="KeyS" aria-label="Move backward">↓</button>
+    <button data-key="KeyD" aria-label="Move right">→</button>
+    <button data-key="KeyQ" aria-label="Descend">−</button>
+    <button data-key="KeyE" aria-label="Ascend">+</button>
+  </div>
+  <fieldset id="steps" class="group" disabled aria-label="Orbit angles">
+    <button data-angle="0" title="Orbit from the camera side">0°</button>
+    <button data-angle="45" title="Oblique view">45°</button>
+    <button data-angle="90" title="Side view">90°</button>
+    <button data-angle="180" title="Opposite side">180°</button>
+    <button data-angle="270" title="Other side">270°</button>
+    <button data-angle="above" title="Elevated view">Above</button>
+  </fieldset>
+  <output id="stats"></output>
+</footer>

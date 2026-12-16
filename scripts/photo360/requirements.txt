@@ -1,0 +1,7 @@
+numpy==2.5.5
+opencv-contrib-python-headless==5.1.0.95
+Pillow==13.0.0
+scipy==1.18.1
+scikit-image==0.25.2
+trimesh==4.8.3
+networkx==3.7

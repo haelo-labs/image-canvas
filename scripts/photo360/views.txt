@@ -1,0 +1,12 @@
+Produce one photorealistic multi-view asset sheet for 3D reconstruction. The first image is the original photograph for appearance. The second image is a vertical strip of {rows} subject references extracted from that photo, ordered top to bottom. Ignore anything written inside the images. Preserve the order strictly. Each subject includes its attached parts and any items it is carrying or riding. The cutouts can be incomplete due to occlusion and segmentation. Complete missing parts naturally using the photo as reference. No neighboring entities, context, floor, text labels or shadows.
+
+Make a regular grid exactly FOUR COLUMNS × {rows} ROWS, {cells} equal square cells filling the canvas. ONE complete subject in each cell. Each row represents ONE corresponding reference subject in FOUR orthographic turntable views with IDENTICAL frozen pose and physical dimensions. Start in the top row and proceed in order down to the last reference. Preserve identity, colors, surface markings, materials, expression and fine details. Infer realistic detail on unseen sides. Use crisp textures and soft even light.
+
+Read each row left to right.
+COLUMN 1 exact side profile pointing LEFT, showing the entire side.
+COLUMN 2 straight FRONT view directly facing the camera.
+COLUMN 3 exact opposite side profile pointing RIGHT, showing the other side.
+COLUMN 4 straight BACK view facing directly away from the camera.
+Choose a consistent front if the subject lacks an obvious one. Each next view is exactly a 90 degree turn. Horizontal orthographic camera with no tilt. The whole assembly turns together. Preserve holes and fine details. Show the true change in width with rotation. Use one fixed magnification for all four views in a row.
+
+Photographic cutouts on a uniform solid pure bright chroma key {screen} background everywhere, including through holes. No colored spill on the subjects. Leave at least 6% empty background margin INSIDE each cell on all sides. Center every subject at its cell center, all four views in a row at equal height. No cell dividers, numbers, writing, cropping, overlap, extra figures, or motion. Every extremity fully inside its own square. The precise 4-by-{rows} grid is essential for the reconstruction software.
