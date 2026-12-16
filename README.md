@@ -42,4 +42,4 @@ Refreshing the same tab can [restore your project](docs/guide.md#refresh-recover
 
 Export a PNG to share or a layered ZIP to keep editing.
 
-[Controls and shortcuts](docs/guide.md#canvas-controls) · [Spatial V3](docs/spatial-v3.md) · [Technical notes](CAPABILITIES.md) · [Report an issue](https://github.com/haelo-labs/image-canvas/issues) · [MIT license](LICENSE)
+[Controls and shortcuts](docs/guide.md#canvas-controls) · [Spatial V3](docs/spatial-v3.md) · [Local mesh refinement](docs/local-depth.md) · [Technical notes](CAPABILITIES.md) · [Report an issue](https://github.com/haelo-labs/image-canvas/issues) · [MIT license](LICENSE)

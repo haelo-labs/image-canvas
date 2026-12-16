@@ -19,6 +19,7 @@ import {
 import type { Change } from '../ai/edit.ts'
 import type { ImageDocument } from '../document/model.ts'
 import { DiscardDialog } from './DiscardDialog.tsx'
+import { SpatialInspection } from './SpatialInspection.tsx'
 import { useUnloadWarning } from './useUnloadWarning.ts'
 import {
   changes,
@@ -152,7 +153,7 @@ export function SpatialEditor({ doc, source, close, apply, confirmRender }: Prop
         finishLoading = undefined
       })
       job.signal.throwIfAborted()
-      view.current = mountScene(renderer, data, preview.current!, select, (i,p,free) => place(i,p,free,data), setAngle)
+      view.current = mountScene(renderer, data, preview.current!, select, (i,p,free) => place(i,p,free,data), setAngle, source)
       setHistory({ past: [], present: { positions: data.objects.map((s) => s.origin), framing: null }, future: [] })
       setModel(data)
       canvas.current?.focus({ preventScroll: true })
@@ -344,6 +345,9 @@ export function SpatialEditor({ doc, source, close, apply, confirmRender }: Prop
             </>
           )}
         </div>
+      )}
+      {model && view.current && (
+        <SpatialInspection view={view.current} hidden={inspect || composing || rendering} />
       )}
       <div className="studio-inset" hidden={!model}>
         <div className={composing ? 'studio-photo framing' : inspect ? 'studio-photo inspecting' : 'studio-photo'}>

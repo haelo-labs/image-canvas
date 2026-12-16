@@ -1,5 +1,6 @@
 import type { Rect } from '../document/model.ts'
 import type { Framing, Placements, Reconstruction } from './model.ts'
+import type { SurfaceMesh } from './evidence.ts'
 import { near, far } from './lens.ts'
 import { clippedTriangle, projector, proxy } from './projection.ts'
 
@@ -12,6 +13,9 @@ export function visibility(
   frame: Framing,
   width: number,
   height: number,
+  // Optional high-detail geometry for the local pass. Layout, editing and
+  // render references always use the original cached proxies.
+  meshes?: readonly SurfaceMesh[],
 ) {
   if (
     !Number.isInteger(width) ||
@@ -79,7 +83,7 @@ export function visibility(
     if (!p) return
     bit = 1 << i
     id = i + 1
-    const mesh = proxy(s),
+    const mesh = meshes?.[i] ?? proxy(s),
       tri = mesh.indices
     const v = view.coordinates(mesh, p)
     for (let j = 0; j < tri.length; j += 3) {

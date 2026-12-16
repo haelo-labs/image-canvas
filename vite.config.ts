@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { api } from './server/gemini.ts'
 import { loadEnv, defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -36,6 +36,10 @@ function localAI(mode: string): Plugin {
 
 export default defineConfig(({ mode }) => ({
   base: './',
+  define: {
+    'import.meta.env.SPATIAL_DEPTH': mode !== 'portable' && mode !== 'sites' &&
+      existsSync('public/spatial-depth/assets/model.onnx'),
+  },
   // Discover Three.js dependencies before the first Spatial edit. Late
   // optimization can reload the page while an unsaved photo is open.
   optimizeDeps: {
@@ -46,19 +50,21 @@ export default defineConfig(({ mode }) => ({
       'three/addons/utils/BufferGeometryUtils.js',
     ],
   },
-  plugins: [react(), localAI(mode), mode === 'portable' && portable, mode === 'production' && {
+  plugins: [react(), localAI(mode), mode === 'portable' && portable, (mode === 'production' || mode === 'sites') && {
     name: 'sharing-preview',
     generateBundle() {
       this.emitFile({ type: 'asset', fileName: 'preview.jpg', source: readFileSync('docs/image-canvas.jpg') })
     },
   }],
   build: mode === 'portable' ? {
+    copyPublicDir: false,
     outDir: 'offline',
     assetsInlineLimit: 4 * 1024 * 1024,
     modulePreload: false,
     rollupOptions: { output: { inlineDynamicImports: true } },
     chunkSizeWarningLimit: 4096,
   } : {
+    copyPublicDir: mode !== 'sites',
     rollupOptions: {
       output: {
         manualChunks(id) {

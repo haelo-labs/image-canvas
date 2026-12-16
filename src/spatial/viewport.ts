@@ -27,6 +27,8 @@ import { groundDrag } from './motion.ts'
 import { groundLevel } from './support.ts'
 import { proxy, dimensionsOf, releaseProxies } from './projection.ts'
 import { sculptScene } from './geometry.ts'
+import { inspection, type InspectionMode } from './inspection.ts'
+import type { refineMeshes } from './hybrid.ts'
 import {
   constrain,
   sameFraming,
@@ -55,7 +57,9 @@ function subjectBounds(data: Reconstruction, groups: ReturnType<typeof sculptSce
   for (const { i, s, area } of important) {
     if (
       important.length > 1 &&
-      (Math.abs(s.origin.z) > 2.5 * focus || Math.max(s.depth, s.width, s.height) > 3 * focus || area < 0.0004)
+      (Math.abs(s.origin.z) > 2.5 * focus ||
+        Math.max(s.depth, s.width, s.height) > 3 * focus ||
+        area < 0.0004)
     )
       continue
     bounds.expandByObject(groups[i], true)
@@ -82,6 +86,7 @@ export function mountScene(
   select: (index: number) => void,
   commit: (index: number, position: Position, free?: boolean) => void,
   reportAngle: (angle: string) => void,
+  source?: HTMLCanvasElement,
 ) {
   const canvas = renderer.domElement
   const scene = new Scene()
@@ -114,6 +119,10 @@ export function mountScene(
     console.debug('[spatial geometry]', { ms: performance.now() - began, meshes, triangles })
   }
   const groups = models.map((m) => m.group)
+  let mode: InspectionMode = 'geometry',
+    hybrid = false
+  let display: ReturnType<typeof inspection> | undefined
+  let refined: ReturnType<typeof refineMeshes> | undefined
   scene.add(...groups)
   const bounds = subjectBounds(data, groups)
   const center = bounds.getCenter(new Vector3())
@@ -158,7 +167,13 @@ export function mountScene(
   sun.position.copy(center).add(new Vector3(-6, 11, 5).multiplyScalar(span / 5))
   sun.castShadow = true
   const extent = Math.max(11, span)
-  Object.assign(sun.shadow.camera, { left: -extent, right: extent, top: extent, bottom: -extent, far: span * 7 })
+  Object.assign(sun.shadow.camera, {
+    left: -extent,
+    right: extent,
+    top: extent,
+    bottom: -extent,
+    far: span * 7,
+  })
   sun.shadow.camera.updateProjectionMatrix()
   sun.shadow.mapSize.set(2048, 2048)
   sun.shadow.normalBias = 0.008
@@ -252,7 +267,9 @@ export function mountScene(
         const side = degrees(finder.getAzimuthalAngle())
         const height = degrees(Math.PI / 2 - finder.getPolarAngle())
         const orbit = side ? Math.abs(side) + '° ' + (side < 0 ? 'left' : 'right') : '0°'
-        reportAngle(orbit + ' · ' + (height ? Math.abs(height) + (height > 0 ? '° above' : '° below') : 'Level'))
+        reportAngle(
+          orbit + ' · ' + (height ? Math.abs(height) + (height > 0 ? '° above' : '° below') : 'Level'),
+        )
       }
       dirty = false
     }
@@ -267,7 +284,48 @@ export function mountScene(
       marker.visible = true
     }
     renderer.setViewport(0, 0, canvas.width, canvas.height)
-    renderer.render(scene, camera)
+    // Keep the editable solids and generation contract independent of the
+    // inspection pass. A render guide can never pick up wireframe, local
+    // geometry or projected pixels, even after a selection or a drag.
+    const replacements = hybrid && !moving ? refined?.meshes : undefined
+    const backdrop = scene.background,
+      clear = renderer.autoClear,
+      ring = marker.visible
+    try {
+      replacements?.forEach(({ mesh }, i) => {
+        const { group, full, proxy } = models[i]
+        const base = full ?? proxy
+        base.visible = false
+        group.add(mesh)
+      })
+      if (mode === 'wireframe') {
+        // Fill depth with the visible solids first. Interior and rear
+        // triangles would otherwise obscure the front of dense objects.
+        renderer.render(scene, camera)
+        scene.background = null
+        renderer.autoClear = false
+        marker.visible = grid.visible = ground.visible = false
+      }
+      if (mode !== 'geometry' && source) {
+        display ??= inspection(renderer, data, groups, source, hybrid ? refined?.registered : undefined)
+        display.apply(mode, selected, moving)
+      }
+      renderer.render(scene, camera)
+    } finally {
+      if (mode === 'wireframe') {
+        renderer.autoClear = clear
+        scene.background = backdrop
+        ground.visible = grid.visible = true
+        marker.visible = ring
+      }
+      display?.restore()
+      replacements?.forEach(({ mesh }, i) => {
+        const { group, full, proxy } = models[i]
+        group.remove(mesh)
+        const base = full ?? proxy
+        base.visible = true
+      })
+    }
   }
   function invalidate() {
     if (!frame) frame = requestAnimationFrame(draw)
@@ -307,7 +365,10 @@ export function mountScene(
       for (const y of [bounds.min.y, bounds.max.y])
         for (const z of [bounds.min.z, bounds.max.z]) {
           const p = new Vector3(x, y, z).sub(center).applyQuaternion(inverse)
-          distance = Math.max(distance, p.z + Math.max(Math.abs(p.x) / camera.aspect, Math.abs(p.y)) / tangent)
+          distance = Math.max(
+            distance,
+            p.z + Math.max(Math.abs(p.x) / camera.aspect, Math.abs(p.y)) / tangent,
+          )
         }
     camera.position.copy(center).addScaledVector(direction, distance * 1.14)
     controls.target.copy(center)
@@ -448,6 +509,55 @@ export function mountScene(
   window.addEventListener('blur', () => release(), options)
   return {
     reset,
+    setMode(next: InspectionMode) {
+      mode = next
+      canvas.focus({ preventScroll: true })
+      detail(false)
+      invalidate()
+    },
+    async refine(signal: AbortSignal, progress: (stage: string) => void) {
+      if (!source) throw new Error('Photo unavailable.')
+      const active = AbortSignal.any([signal, controller.signal])
+      active.throwIfAborted()
+      const [{ estimateLocalDepth }, { refineMeshes }] = await Promise.all([
+        import('./localDepth.ts'),
+        import('./hybrid.ts'),
+      ])
+      active.throwIfAborted()
+      progress('Preparing local depth…')
+      const photo = await new Promise<Blob>((resolve, reject) =>
+        source.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('Photo unavailable.')))),
+      )
+      const local = await estimateLocalDepth(photo, active, progress)
+      active.throwIfAborted()
+      progress('Checking mesh alignment…')
+      await new Promise(requestAnimationFrame)
+      active.throwIfAborted()
+      const next = refineMeshes(data, models, local)
+      refined?.meshes.forEach(({ mesh }) => mesh.geometry.dispose())
+      refined = next
+      let added = 0,
+        adjusted = 0
+      for (const proposal of next.meshes.values()) {
+        adjusted += proposal.adjusted
+        added += proposal.added
+      }
+      return {
+        backend: local.backend,
+        width: local.width,
+        height: local.height,
+        subjects: next.meshes.size,
+        added,
+        adjusted,
+      }
+    },
+    setHybrid(enabled: boolean) {
+      hybrid = enabled && !!refined?.meshes.size
+      detail(false)
+      display?.dispose()
+      display = undefined
+      invalidate()
+    },
     guides,
     highlight,
     framing,
@@ -497,6 +607,8 @@ export function mountScene(
     },
     destroy() {
       controller.abort()
+      display?.dispose()
+      refined?.meshes.forEach(({ mesh }) => mesh.geometry.dispose())
       clearTimeout(settle)
       observer.disconnect()
       cancelAnimationFrame(frame)

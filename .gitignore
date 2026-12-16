@@ -12,3 +12,4 @@ offline/
 *.sqlite-wal
 *.sqlite-shm
 *.log
+/public/spatial-depth/assets/
