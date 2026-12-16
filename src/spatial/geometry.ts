@@ -65,7 +65,7 @@ function boughs(radius: number, resolution: number) {
 
 // All shapes live in local space until the final fit to the measured photo
 // bounds. Every component, including inferred rear surfaces, is solid geometry.
-export function sculpt(s: Subject, resolution = 1) {
+export function sculpt(s: Subject, resolution = 1, merge = true) {
   const flat = ['platform', 'table', 'chair', 'sofa', 'bed', 'cabinet', 'shelf', 'door', 'window']
   const kit = components(resolution, flat.includes(s.kind) ? 2 : 1)
   const { shape, materials, cube, clay, stone, dark, segments, solid, anchor, support, features } = kit
@@ -232,7 +232,7 @@ export function sculpt(s: Subject, resolution = 1) {
 
   if (s.parts.length) assemble(s, kit, resolution)
 
-  if (!fitWheels) batch(shape, materials)
+  if (!fitWheels && merge) batch(shape, materials)
   const local = new Box3().setFromObject(shape, true)
   if (s.footprintRatio) {
     const size = local.getSize(new Vector3())
@@ -255,7 +255,7 @@ export function sculpt(s: Subject, resolution = 1) {
   )
   if (fitWheels) {
     fitWheels()
-    batch(shape, materials)
+    if (merge) batch(shape, materials)
   }
   shape.updateMatrix()
   return { group, materials, features: features(local, group.scale) }
@@ -293,7 +293,9 @@ export function sculptScene(objects: Subject[]) {
     group.add(proxy)
     const triangles = triangleCount(proxy)
     remaining -= triangles
-    return { group, proxy, materials, triangles, ...priority(s), full: undefined as Group | undefined }
+    return {
+      group, proxy, materials, triangles, resolution: 1, ...priority(s), full: undefined as Group | undefined,
+    }
   })
   // Predict relative cost first. Quantization of bevels and tessellation
   // changes actual counts, so verify all upgrades against the remaining cap.
@@ -320,6 +322,7 @@ export function sculptScene(objects: Subject[]) {
     full.group.position.set(0, 0, 0)
     model.group.add(full.group)
     model.proxy.visible = false
+    model.resolution = resolution
     model.full = full.group
     model.materials.push(...full.materials)
   }

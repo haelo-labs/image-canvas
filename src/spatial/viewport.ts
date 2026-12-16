@@ -28,6 +28,7 @@ import { groundLevel } from './support.ts'
 import { proxy, dimensionsOf, releaseProxies } from './projection.ts'
 import { sculptScene } from './geometry.ts'
 import { inspection, type InspectionMode } from './inspection.ts'
+import type { MeshAudit } from './geminiMesh.ts'
 import type { refineMeshes } from './hybrid.ts'
 import {
   constrain,
@@ -87,6 +88,7 @@ export function mountScene(
   commit: (index: number, position: Position, free?: boolean) => void,
   reportAngle: (angle: string) => void,
   source?: HTMLCanvasElement,
+  allowEdits = true,
 ) {
   const canvas = renderer.domElement
   const scene = new Scene()
@@ -338,7 +340,7 @@ export function mountScene(
   let moving = false
   let settle: ReturnType<typeof setTimeout> | undefined
   function detail(inMotion: boolean) {
-    if (moving === inMotion) return
+    if (!allowEdits || moving === inMotion) return
     moving = inMotion
     for (const { proxy, full } of models) {
       if (!full) continue
@@ -407,7 +409,7 @@ export function mountScene(
   }
   function down(e: PointerEvent) {
     if (frozen || drag) return e.stopImmediatePropagation()
-    if (pan || !e.isPrimary || e.button !== 0 || e.shiftKey || e.ctrlKey || e.metaKey) return
+    if (!allowEdits || pan || !e.isPrimary || e.button !== 0 || e.shiftKey || e.ctrlKey || e.metaKey) return
     const touch = hit(e)
     if (!touch || touch.index < 0) return
     e.stopImmediatePropagation()
@@ -430,7 +432,7 @@ export function mountScene(
     if (frozen) return
     if (!drag) {
       if (!e.buttons && e.pointerType !== 'touch')
-        canvas.style.cursor = !pan && !e.shiftKey && hit(e) ? 'move' : 'grab'
+        canvas.style.cursor = allowEdits && !pan && !e.shiftKey && hit(e) ? 'move' : 'grab'
       return
     }
     if (e.pointerId !== drag.id) return
@@ -551,7 +553,19 @@ export function mountScene(
         adjusted,
       }
     },
+    async refineGemini(normals: ImageData, instances: ImageData, audit?: MeshAudit) {
+      const { refineGeminiMeshes } = await import('./geminiMesh.ts')
+      controller.signal.throwIfAborted()
+      const next = refineGeminiMeshes(data, models, normals, instances, audit)
+      refined?.meshes.forEach(({ mesh }) => mesh.geometry.dispose())
+      refined = next
+      display?.dispose()
+      display = undefined
+      invalidate()
+      return next.stats
+    },
     setHybrid(enabled: boolean) {
+      if (!allowEdits) renderer.shadowMap.needsUpdate = true
       hybrid = enabled && !!refined?.meshes.size
       detail(false)
       display?.dispose()
