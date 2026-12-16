@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type DragEvent } from 'react'
-import { Box, Brush, Eye, RefreshCw, Layers, LoaderCircle, Scan, X, Undo2, Redo2, Check } from 'lucide-react'
+import { Box, Brush, Eye, Footprints, RefreshCw, Layers, LoaderCircle, Scan, X, Undo2, Redo2, Check } from 'lucide-react'
 import { dispose, importFile, type ImportedDocument } from './document/import.ts'
 import type { ImageDocument } from './document/model.ts'
 import { createRenderer, prepare } from './canvas/renderer.ts'
@@ -17,6 +17,7 @@ import { changeText } from './document/svg.ts'
 import { Export } from './ui/Export.tsx'
 import { BrushControls, Prompt, type Mark } from './ui/Prompt.tsx'
 import { DiscardDialog } from './ui/DiscardDialog.tsx'
+import { PhotoWalk } from './ui/PhotoWalk.tsx'
 import { useUnloadWarning } from './ui/useUnloadWarning.ts'
 import { Help } from './ui/Help.tsx'
 import { LayerPicker } from './ui/LayerPicker.tsx'
@@ -186,7 +187,8 @@ export default function App() {
   const [before, setBefore] = useState(false)
   const [pendingReset, setPendingReset] = useState<'fresh' | File | null>(null)
   const [SpatialEditor, setSpatialEditor] = useState<EditorComponent>()
-  const spatial = !!SpatialEditor
+  const [walk, setWalk] = useState(false)
+  const spatial = !!SpatialEditor || walk
   const [mark, setMark] = useState<Mark>()
   const [brush, setBrush] = useState({ radius: 18, erase: false })
   const [blank, setBlank] = useState(false)
@@ -648,6 +650,7 @@ export default function App() {
     setDraft({ prompt: '', refs: [] })
     setBrush({ radius: 18, erase: false })
     setSpatialEditor(undefined)
+    setWalk(false)
     setMark(undefined)
     setBlank(false)
     setWorkspace((value) => value + 1)
@@ -816,6 +819,19 @@ export default function App() {
               >
                 <Box size={16} /><span>Spatial edit</span>
               </button>
+              {import.meta.env.DEV && import.meta.env.MODE === 'private' && (
+                <button type="button" className="fit spatial-entry walk-entry"
+                  aria-label="3D walk" title="Explore a 360° mesh from this photo"
+                  disabled={running || busy || !!mark || !!info?.moving || !!pendingResult.current}
+                  onClick={() => {
+                    if (!controller.current || active.current) return
+                    cancel()
+                    setPicker(null)
+                    setWalk(true)
+                  }}>
+                  <Footprints size={16} /><span>3D walk</span>
+                </button>
+              )}
               <Export doc={sessionDoc} original={session?.original} layer={layer} run={save} ready={ready} busy={running} />
             </>
           ) : (
@@ -1042,6 +1058,8 @@ export default function App() {
           discard={() => resetDocument(pendingReset)}
         />
       )}
+      {import.meta.env.DEV && import.meta.env.MODE === 'private' && walk && sessionDoc && controller.current &&
+        <PhotoWalk name={sessionDoc.name} source={controller.current.composite} close={() => setWalk(false)} />}
       {SpatialEditor && sessionDoc && controller.current && (
         <SpatialEditor doc={sessionDoc} source={controller.current.composite}
           close={() => setSpatialEditor(undefined)}

@@ -20,6 +20,8 @@ npm run preview
 
 ## Request and data flow
 
+The optional [3D walk](../scripts/photo360/README.md) in private loopback mode has a separate local disk cache. It stores photos, Gemini predictions and GLB files outside the repository. **Start fresh** only clears the editor project and browser recovery. Walk generation uses the server key and the Gemini Interactions endpoint after explicit confirmation. Cached viewing and native rebuilds require no Google requests.
+
 | Destination | Data and lifetime |
 | --- | --- |
 | Browser | The browser keeps an encrypted recovery copy of the source file, working layers, masks, draft, references and recent history. The Google API key and 3D analysis stay in memory. Save exports explicitly. A ZIP can contain the artwork, layer names, placements and editable effects. |

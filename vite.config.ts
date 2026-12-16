@@ -1,5 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { resolve } from 'node:path'
 import { api } from './server/gemini.ts'
+import { photo360Api } from './server/photo360.ts'
 import { loadEnv, defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 
@@ -26,11 +29,19 @@ const portable: Plugin = {
 
 function localAI(mode: string): Plugin {
   // The personal .env key requires an explicit, loopback-only dev session.
-  const key = mode === 'private' ? loadEnv(mode, process.cwd(), 'GEMINI_API_KEY').GEMINI_API_KEY?.trim() : undefined
+  const root = process.cwd()
+  const env = mode === 'private' ? loadEnv(mode, root, ['GEMINI_API_KEY', 'PHOTO360_']) : {}
+  const key = env.GEMINI_API_KEY?.trim()
   return {
     name: 'local-gemini',
-    configureServer(server) { server.middlewares.use(api(key)) },
-
+    configureServer(server) {
+      server.middlewares.use(api(key))
+      if (mode === 'private') {
+        const cache = resolve(env.PHOTO360_CACHE || resolve(homedir(), '.cache/image-canvas/photo360'), 'v1')
+        if (cache.startsWith(root + '/')) throw Error('Set PHOTO360_CACHE outside the served repository.')
+        server.middlewares.use(photo360Api({ root, key, cache, python: env.PHOTO360_PYTHON || 'python3' }))
+      }
+    },
   }
 }
 
@@ -46,6 +57,7 @@ export default defineConfig(({ mode }) => ({
     include: [
       'three',
       'three/addons/controls/OrbitControls.js',
+      'three/addons/loaders/GLTFLoader.js',
       'three/addons/geometries/RoundedBoxGeometry.js',
       'three/addons/utils/BufferGeometryUtils.js',
     ],

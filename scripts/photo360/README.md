@@ -1,8 +1,37 @@
 # Single-photo volume experiment
 
-This is an experimental reconstruction and inspection tool separate from the editor. It consumes predictions derived from **one ordinary photo**. No sample project, saved layer masks, object categories, calibrated camera, geodata or model weights are required. The geometry stage runs in Python. The inspection file runs in a browser. Neither makes network requests. There is no new generation route or change in the editor's default behavior.
+**3D walk** reconstructs a scene from one flattened photo. It runs in the editor's private local mode. No sample project, saved layer masks, calibrated camera, geodata or model weights are required. Gemini generates the visual predictions. Python builds the geometry locally. The existing Spatial edit workflow stays available.
 
-## Inputs
+## Run in Image Canvas
+
+Use Node.js 22.18 or newer, Python 3.12 and a WebGL 2 browser. From the repository root on macOS or Linux, install the native dependencies in a virtual environment outside the served directory.
+
+```sh
+npm ci
+python3.12 -m venv ../canvas-walk-env
+../canvas-walk-env/bin/python -m pip install -r scripts/photo360/requirements.txt
+PHOTO360_PYTHON="$PWD/../canvas-walk-env/bin/python" npm run dev:local
+```
+
+Set `GEMINI_API_KEY` in the ignored `.env.local` file for new predictions. You can also save the absolute `PHOTO360_PYTHON` path and an optional `PHOTO360_CACHE` path outside the repository in `.env.private.local`. Restart the server after changing them. Use this mode only on a trusted device over loopback. Keep the environment files private. Ordinary development, static, Sites and portable builds omit the walk action.
+
+1. Import an image or open a project. Click **3D walk** in the top toolbar. On narrow screens look for the footprints icon. Only the visible composite goes to this pipeline. It does not import editable layers or a saved spatial layout.
+2. The browser checks for a cached result using the SHA-256 digest of the flattened JPEG. A completed scene opens immediately. If all predictions are saved, choose **Build locally**. Otherwise review the missing steps before choosing **Continue with Gemini**. A fresh checkout contains no predictions, including for the bundled sample.
+3. Use **Inside** to enter the scene, **Orbit** to turn around the group and **Geometry** to inspect bare surfaces. **GLB** exports the mesh. **Rebuild locally** reruns the native solver with zero remote requests. **Back to canvas** leaves the image and edit history intact. Walkthroughs are separate from layered ZIP exports.
+
+### Cost and storage
+
+Each approved build makes at most one high-reasoning Gemini request per missing step, in order. It estimates object outlines, generates four angles per group in a single sheet, estimates surface normals and generates a surrounding panorama. The two maps use 2K output and the other two images use 4K. The server sends a metadata-stripped JPEG and, only for the subject sheet, cutouts derived from the image. No API key goes into the browser or the Python worker. Generation stops on error. Stopping a build cancels local work and future requests. Google may charge for a request already sent.
+
+The separate disk cache defaults to `~/.cache/image-canvas/photo360/v1/<digest>/`. It holds the working photo, completed predictions, intermediate images and the scene in plain files. Limit access to the cache directory. It persists across restarts and **Start fresh**. To clear a walk, stop the server and remove its digest folder. A different browser encoder, crop or edit can yield a new digest. Pay attention to the request count before approving a build. A local rebuild cannot switch to paid generation if files disappear.
+
+To run the native tests without an API key, use the same virtual environment.
+
+```sh
+../canvas-walk-env/bin/python -B -m unittest discover -s scripts/photo360
+```
+
+## Offline inputs and standalone viewer
 
 Use a Python 3.12 environment with the packages in [requirements.txt](requirements.txt) and the repository's existing Node dependencies. Use a separate output directory for each experiment. All raster files must be oriented upright before processing.
 

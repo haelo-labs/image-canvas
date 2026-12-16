@@ -1,0 +1,42 @@
+.walk-progress { display: flex; align-items: center; gap: 10px; color: #ceced4; }
+.walk-progress svg { animation: spin 1s linear infinite }
+dialog.walk-sheet dl { margin: 18px 0; padding: 10px 0; border-block: 1px solid #ffffff1a }
+dialog.walk-sheet dl div { grid-template-columns: 1fr auto }
+.walk-sheet dd { font-variant-numeric: tabular-nums }
+.walk-sheet strong { font-weight: 550; font-size: .9rem }
+.walk-view {
+  width: 100vw; max-width: none; height: 100dvh; max-height: none;
+  border: none; border-radius: 0; background: #101113; color: #e8e8ed; overflow: hidden;
+}
+.walk-view[open] { display: flex; flex-direction: column }
+.walk-bar {
+  display: flex; align-items: center; gap: 8px; padding: 5px 12px;
+  font-size: 13px; border-bottom: 1px solid #38393c; color: #b7bac0;
+}
+.walk-bar span { min-width: 0; text-overflow: ellipsis; white-space: nowrap; overflow: hidden }
+.walk-bar button, .walk-bar a {
+  display: inline-flex; align-items: center; gap: 7px; color: #e8e8ed; min-height: 34px;
+  text-decoration: none; padding: 0 8px; flex: none; border-radius: 3px;
+}
+.walk-bar button:first-child { margin-right: auto }
+.walk-bar span + * { margin-left: auto }
+.walk-bar :is(button,a):hover { background: #2a2b2e }
+.walk-view iframe { border: none; width: 100%; min-height: 0; flex: 1 }
+@media (min-width: 711px) and (max-width: 1260px) {
+  header:has(.view-controls):has(.walk-entry) { grid-template-columns: minmax(0, 1fr) auto auto }
+}
+@media (min-width: 711px) and (max-width: 990px) {
+  .actions:has(.walk-entry) .spatial-entry span { display: none }
+}
+@media (max-width: 710px) {
+  .walk-bar { padding: 0 4px; font-size: 12px; gap: 2px }
+  .walk-bar span { display: none }
+  .walk-bar button, .walk-bar a { min-height: 44px; padding: 0 5px; gap: 4px }
+}
+@media (pointer: coarse) and (max-width: 960px) and (max-height: 540px) {
+  header:has(.view-controls):has(.walk-entry) { grid-template-columns: minmax(0, 1fr) auto }
+}
+@media (max-width: 365px) {
+  .walk-bar button svg { display: none }
+  .actions:has(.walk-entry) { gap: 0 }
+}

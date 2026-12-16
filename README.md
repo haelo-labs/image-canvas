@@ -21,6 +21,10 @@ npm run dev
 
 Open the local URL printed in your terminal and click **Try sample**. Drag the cyclist in the white jacket to the left, then click **Expand 14 layers**. Cancel the relighting prompt to keep your changes offline. Collapse the layers and choose **Spatial edit** to move a bike or reframe the camera. You can explore all 20 objects without an API key. Save a layered ZIP before closing the tab.
 
+## Experimental 3D walk
+
+The [private local server](scripts/photo360/README.md) adds **3D walk** beside **Spatial edit**. Open a photo, choose **3D walk** and review the missing Gemini requests. The server builds a mesh with Python and saves it locally. Press **X** to step into the scene, drag to look around and use **WASD** to move. Choose **GLB** to save the model. A new reconstruction can use four paid requests. Opening a saved walk or rebuilding from all four cached images is free.
+
 ## Use your own Gemini API key
 
 1. [Create a key in Google AI Studio](https://aistudio.google.com/apikey) for a [paid project](https://aistudio.google.com/docs/billing#setup-billing) with access to Gemini 4 Neon and Nano Banana 3. Restrict it to the Gemini API. Check [eligibility and terms](https://aistudio.google.com/docs/terms) before connecting.
