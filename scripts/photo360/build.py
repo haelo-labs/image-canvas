@@ -50,6 +50,9 @@ def build(args):
     )
     if args.guide_only:
         return
+    if args.check_views:
+        split_grid(image(args.views), len(groups))
+        return
     normals = image(args.normals)
     if normals.shape != photo.shape:
         raise ValueError("Expected aligned normal and instance maps")
@@ -135,9 +138,13 @@ if __name__ == "__main__":
     parser.add_argument("--resolution", type=int, default=312)
     parser.add_argument("--focal", type=float, default=1.15)
     parser.add_argument("--horizon", type=float, default=0.47)
-    parser.add_argument("--guide-only", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--guide-only", action="store_true")
+    mode.add_argument("--check-views", action="store_true")
     args = parser.parse_args()
-    if not args.guide_only and any(p is None for p in (args.normals, args.world, args.views)):
+    if args.check_views and not args.views:
+        parser.error("--check-views requires --views")
+    if not args.guide_only and not args.check_views and any(p is None for p in (args.normals, args.world, args.views)):
         parser.error("Supply --normals, --world and --views or run with --guide-only")
     if not 1 <= args.count <= 9 or not 64 <= args.resolution <= 512:
         parser.error("Expected 1–9 groups and 64–512 samples along the height")

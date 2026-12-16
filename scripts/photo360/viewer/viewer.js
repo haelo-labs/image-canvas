@@ -220,15 +220,24 @@ function insidePose(bounds, eye, camera, baseYaw) {
 }
 
 async function start() {
-  const meta = JSON.parse(take('#meta'))
-  original.src = 'data:image/png;base64,' + take('#photo')
+  // Keep the file export self-contained. In the editor, fetch the binary
+  // directly so large meshes don't need another full base64 copy.
+  const embedded = !!el('#meta')
+  async function local(path) {
+    const response = await fetch(path, { mode: 'same-origin', redirect: 'error', cache: 'no-store' })
+    if (!response.ok) throw Error('Reopen the scene from the canvas.')
+    return response
+  }
+  const meta = embedded ? JSON.parse(take('#meta')) : await (await local('scene.json')).json()
+  original.src = embedded ? 'data:image/png;base64,' + take('#photo') : 'input-preview.png'
   const manager = new LoadingManager()
   manager.setURLModifier(url => {
     if (!/^(blob:|data:)/.test(url)) throw Error('Only local embedded resources are allowed.')
     return url
   })
   const loader = new GLTFLoader(manager)
-  const [gltf] = await Promise.all([loader.parseAsync(decode(take('#scene')).buffer, ''), original.decode()])
+  const bytes = embedded ? decode(take('#scene')).buffer : await (await local('scene.glb')).arrayBuffer()
+  const [gltf] = await Promise.all([loader.parseAsync(bytes, ''), original.decode()])
   const scene = new Scene()
   const renderer = new WebGLRenderer({ canvas, antialias: true, alpha: false })
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
@@ -549,6 +558,7 @@ async function start() {
   render(performance.now())
   message.hidden = true
   el('#steps').disabled = el('#tools').disabled = false
+  if (!embedded) canvas.focus({ preventScroll: true })
 
   // Expose only camera transforms for reproducible offline captures.
   window.review = {
